@@ -23,6 +23,9 @@
 
 #include "Sl.hpp"
 
+// Macros to safely cast char* to wchar_t* without -Wcast-align warnings
+#define EZBUILD_WIDEN(ptr) static_cast<const wchar_t*>(static_cast<const void*>(ptr))
+
 #ifdef _WIN32
 #   define WIN32_LEAN_AND_MEAN
 #   include <windows.h>
@@ -443,14 +446,14 @@ namespace Sl
     #if defined(_WIN32)
         if (!force && !utf16_str.contains_non_ascii_char()) return utf16_str.data;
 
-        s32 utf8Len = WideCharToMultiByte(CP_UTF8, 0, (LPCWSTR)utf16_str.data, -1, NULL, 0, NULL, NULL);
+        s32 utf8Len = WideCharToMultiByte(CP_UTF8, 0, EZBUILD_WIDEN(utf16_str.data), -1, NULL, 0, NULL, NULL);
         if (utf8Len == 0) {
             log_error("Conversion failed for UTF-16 string\n");
             return nullptr;
         }
 
         auto* utf8_str_out = (char*)get_global_allocator()->allocate(utf8Len);
-        if (WideCharToMultiByte(CP_UTF8, 0, (LPCWSTR)utf16_str.data, -1, utf8_str_out, utf8Len, NULL, NULL) == 0) {
+        if (WideCharToMultiByte(CP_UTF8, 0, EZBUILD_WIDEN(utf16_str.data), -1, utf8_str_out, utf8Len, NULL, NULL) == 0) {
             log_error("Conversion failed for UTF-16 string\n");
             return nullptr;
         }
@@ -549,8 +552,8 @@ namespace Sl
         const char* file_to_path = normalize_path(buffer_to, to, to_is_wide, force_wide);
     #if defined(_WIN32)
         if (from_is_wide || to_is_wide) {
-            WCHAR* from_wide = (WCHAR*)file_from_path;
-            WCHAR* to_wide = (WCHAR*)file_to_path;
+            const WCHAR* from_wide = EZBUILD_WIDEN(file_from_path);
+            const WCHAR* to_wide = EZBUILD_WIDEN(file_to_path);
             result = MoveFileExW(from_wide, to_wide, MOVEFILE_REPLACE_EXISTING);
         } else
             result = MoveFileExA(file_from_path, file_to_path, MOVEFILE_REPLACE_EXISTING);
@@ -625,9 +628,13 @@ namespace Sl
     }
     bool write_to_file(StrView file, const char* data, usize size)
     {
+        bool result = true;
         FileHandle file_handle = INVALID_FILE_HANDLE;
         if (!create_file(file, file_handle, false, FlagsFile::FILE_OPEN_READ_WRITE)) return false;
-        return write_to_file(file_handle, data, size);
+        if (!write_to_file(file_handle, data, size)) DEFER_RETURN(false);
+    end:
+        close_file(file_handle);
+        return result;
     }
     bool write_to_file(FileHandle file_handle, const char* data, usize size)
     {
@@ -701,7 +708,7 @@ namespace Sl
         if (return_error_if_file_exist) {
             DWORD attributes;
             if (is_wide)
-                attributes = GetFileAttributesW((LPCWSTR)file_path);
+                attributes = GetFileAttributesW(EZBUILD_WIDEN(file_path));
             else
                 attributes = GetFileAttributesA(file_path);
             if (attributes != INVALID_FILE_ATTRIBUTES) {
@@ -719,7 +726,7 @@ namespace Sl
         if (flags & FlagsFile::FILE_OPEN_EXECUTE) windows_flags |= GENERIC_EXECUTE;
 
         if (is_wide) {
-            handle_out = CreateFileW((LPCWSTR)file_path,
+            handle_out = CreateFileW(EZBUILD_WIDEN(file_path),
                 windows_flags,
                 FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                 &sa,
@@ -777,11 +784,11 @@ namespace Sl
     #if defined(_WIN32)
         // Clear read-only attribute
         if (is_wide) {
-            if (!SetFileAttributesW((LPCWSTR)file_path, FILE_ATTRIBUTE_NORMAL)) {
+            if (!SetFileAttributesW(EZBUILD_WIDEN(file_path), FILE_ATTRIBUTE_NORMAL)) {
                 report_error("Could not change permissions of file \"%s\"", error_string(file_path, is_wide));
                 return false;
             }
-            if (!DeleteFileW((LPCWSTR)file_path)) {
+            if (!DeleteFileW(EZBUILD_WIDEN(file_path))) {
                 report_error("Could not delete file \"%s\"", error_string(file_path, is_wide));
                 return false;
             }
@@ -832,7 +839,7 @@ namespace Sl
         if (flags & FlagsFile::FILE_OPEN_EXECUTE) windows_flags |= GENERIC_EXECUTE;
 
         if (is_wide) {
-            handle_out = CreateFileW((LPCWSTR)file_path,
+            handle_out = CreateFileW(EZBUILD_WIDEN(file_path),
                 windows_flags,
                 FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                 &sa,
@@ -897,7 +904,7 @@ namespace Sl
         if (!return_error_if_folder_exist) {
             DWORD attributes;
             if (is_wide)
-                attributes = GetFileAttributesW((LPCWSTR)folder_path);
+                attributes = GetFileAttributesW(EZBUILD_WIDEN(folder_path));
             else
                 attributes = GetFileAttributesA(folder_path);
             if (attributes != INVALID_FILE_ATTRIBUTES && attributes & FILE_ATTRIBUTE_DIRECTORY)
@@ -910,7 +917,7 @@ namespace Sl
 
         BOOL result_windows;
         if (is_wide)
-            result_windows = CreateDirectoryW((LPCWSTR)folder_path, &sa);
+            result_windows = CreateDirectoryW(EZBUILD_WIDEN(folder_path), &sa);
         else
             result_windows = CreateDirectoryA(folder_path, &sa);
         result = (bool)result_windows;
@@ -939,7 +946,7 @@ namespace Sl
     #ifdef _WIN32
         BOOL result_windows;
         if (is_wide) {
-            result_windows = RemoveDirectoryW((LPCWSTR)folder_path);
+            result_windows = RemoveDirectoryW(EZBUILD_WIDEN(folder_path));
         } else {
             result_windows = RemoveDirectoryA(folder_path);
         }
@@ -954,14 +961,15 @@ namespace Sl
     bool read_folder(StrView folder_path, Array<FileEntry>& files_out)
     {
         StrBuilder folder_path_terminated(get_global_allocator());
+        StrBuilder temp_path(get_global_allocator());
         bool is_wide = folder_path.is_wide;
-        const char* file_path = normalize_path(folder_path_terminated, folder_path, is_wide);
+        const char* file_path = normalize_path(temp_path, folder_path, is_wide);
 
     #if defined(_WIN32)
-        if (is_wide) folder_path_terminated.append(file_path, memory_wstrlen((const wchar_t*)file_path));
-        else folder_path_terminated.append(file_path);
+        usize path_size = is_wide ? memory_wstrlen(EZBUILD_WIDEN(file_path)) : memory_strlen(file_path);
+        folder_path_terminated.append(file_path, path_size);
 
-        if (!folder_path.ends_with("/*") || !folder_path.ends_with(L"/*")) {
+        if (!folder_path.ends_with("/*") && !folder_path.ends_with(L"/*")) {
             if (folder_path.ends_with("/") || folder_path.ends_with(L"/")) {
                 if (is_wide) folder_path_terminated.append(L"*");
                 else folder_path_terminated.append("*");
@@ -972,6 +980,7 @@ namespace Sl
             }
         }
         folder_path_terminated.append_null(false);
+        if (is_wide) folder_path_terminated.append_null(false);
 
         WIN32_FIND_DATAA data = {};
         WIN32_FIND_DATAW dataw = {};
@@ -980,7 +989,7 @@ namespace Sl
         HANDLE hFind = INVALID_HANDLE_VALUE;
         if (is_wide) {
             attributes = &dataw.dwFileAttributes;
-            hFind = FindFirstFileW((LPCWSTR)folder_path_terminated.data(), &dataw);
+            hFind = FindFirstFileW(EZBUILD_WIDEN(folder_path_terminated.data()), &dataw);
             cFileName = (const char*)dataw.cFileName;
         } else {
             attributes = &data.dwFileAttributes;
@@ -992,7 +1001,7 @@ namespace Sl
             BOOL result = true;
             do {
                 usize file_size = 0;
-                if (is_wide) file_size = memory_wstrlen((const wchar_t*)cFileName);
+                if (is_wide) file_size = memory_wstrlen(EZBUILD_WIDEN(cFileName));
                 else file_size = memory_strlen(cFileName);
 
                 bool ignore = false;
@@ -1002,16 +1011,11 @@ namespace Sl
                 if (memory_equals(cFileName, file_size, L"..", STR_LIT_SIZE(L".."))) ignore = true;
 
                 FileType type = FileType::NORMAL;
-                if (*attributes & FILE_ATTRIBUTE_DIRECTORY) type = FileType::DIRECTORY;
-                else if (*attributes & FILE_ATTRIBUTE_REPARSE_POINT) type = FileType::SYMLINK;
+                if (*attributes & FILE_ATTRIBUTE_REPARSE_POINT) type = FileType::SYMLINK;
+                else if (*attributes & FILE_ATTRIBUTE_DIRECTORY) type = FileType::DIRECTORY;
                 else if (*attributes & FILE_ATTRIBUTE_DEVICE) type = FileType::OTHER;
-                if (!ignore) {
-                    if (is_wide) {
-                        files_out.push(error_string(cFileName), type);
-                    } else {
-                        files_out.push(StrView{(const char*)memory_duplicate(*get_global_allocator(), cFileName, file_size), file_size, true, is_wide}, type);
-                    }
-                }
+                if (!ignore)
+                    files_out.push(StrView{(const char*)memory_duplicate(*get_global_allocator(), cFileName, file_size), file_size, true, is_wide}, type);
                 if (is_wide)
                     result = FindNextFileW(hFind, &dataw);
                 else
@@ -1235,7 +1239,9 @@ namespace Sl
         FileHandle file_handle = INVALID_FILE_HANDLE;
         if (!open_file(file_path, file_handle)) return false;
 
-        return read_entire_file(file_handle, buffer);
+        bool result = read_entire_file(file_handle, buffer);
+        close_file(file_handle);
+        return result;
     }
     Result file_needs_rebuilt(StrView file, LocalArray<StrView>& dependency_files)
     {
@@ -1329,7 +1335,6 @@ namespace Sl
             DEFER_RETURN(false);
         }
     end:
-        close(id);
     #endif // !_WIN32
         done = true;
         if (!result) error_happened = true;
@@ -1371,7 +1376,7 @@ namespace Sl
                 if (startInfo.hStdError == INVALID_HANDLE_VALUE) log_warning("Could not get STD_ERROR_HANDLE\n");
             }
             startInfo.dwFlags = STARTF_USESTDHANDLES;
-            success = CreateProcessW(NULL, (LPWSTR)utf8_to_utf16_windows(_data).data, NULL, NULL, TRUE, 0, NULL, NULL, &startInfo, &procInfo);
+            success = CreateProcessW(NULL, (wchar_t*) utf8_to_utf16_windows(_data).data, NULL, NULL, TRUE, 0, NULL, NULL, &startInfo, &procInfo);
         } else {
             STARTUPINFOA startInfo;
             ZeroMemory(&startInfo, sizeof(startInfo));
@@ -2027,6 +2032,11 @@ namespace Sl
                     if (view.size > 0) depencies_out.push(view);
                     break;
                 }
+                if (end_dep == 0) {
+                    temp_view.chop_left(1);
+                    view.chop_left(1);
+                    continue;
+                }
                 if (temp_view.data[end_dep - 1] == '\\') {
                     temp_size += end_dep + 1;
                     temp_view.chop_left(end_dep + 1);
@@ -2165,7 +2175,7 @@ namespace Sl
         bool needs_to_rebuilt = false;
         if (source_files.count() < 1) {
             log_error("No source files were provided. Use add_source_file() to add some.\n");
-            ASSERT_DEBUG(source_files.count() > 1);
+            ASSERT_DEBUG(source_files.count() >= 1);
             return false;
         }
 
@@ -2247,6 +2257,7 @@ namespace Sl
                         auto saved_logger = log_get_current();
                         log_set_current(logger_muted);
                         if (!execute(options).wait()) {
+                            close_file(dependency_file);
                             log_set_current(saved_logger);
                             log_error("Failed to get dependencies of \"" SV_FORMAT "\"", SV_ARG(file));
                             return false;
@@ -2615,4 +2626,7 @@ namespace Sl
         exit(EXIT_SUCCESS);
     }
 } // namespace Sl
+
+#undef EZBUILD_WIDEN
+#undef EZBUILD_WIDEN
 #endif // EZBUILD_IMPLEMENTATION

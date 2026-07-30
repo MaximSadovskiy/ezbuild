@@ -1,47 +1,30 @@
-#define EZBUILD_DEBUG
+#include <stdio.h>
+#include <stdint.h>
+
 #define EZBUILD_IMPLEMENTATION
-#define SL_ARRAY_CPP_COMPLIANT false
 #include "../ezbuild.hpp"
 
-using namespace Sl;
+#include "Test.hpp"
 
-int main(int argc, char **argv)
+void register_allocator_tests(TestRunner&);
+void register_strview_tests(TestRunner&);
+void register_hashmap_tests(TestRunner&);
+void register_stringbuilder_tests(TestRunner&);
+
+int main()
 {
-    rebuild_itself(({.optimize = FlagsOptimization::NONE,
-                    .warnings = FlagsWarning::ALL_FATAL,
-                    .std = FlagsSTD::CPP20}),
-                    argc, argv, "../ezbuild.hpp");
+    TestRunner runner;
 
-    bool force_rebuilt = was_cpp_rebuilt(argc, argv);
+    register_allocator_tests(runner);
+    register_strview_tests(runner);
+    register_hashmap_tests(runner);
+    register_stringbuilder_tests(runner);
 
-    printf("--------------------------------------\n");
-    Array<File> files;
-    if (!read_folder(".", files)) return 1;
+    auto total = runner.passed + runner.failed;
+    fprintf(stdout, "\nResults: %lld/%lld passed", runner.passed, total);
+    if (runner.failed > 0)
+        fprintf(stdout, ", %lld/%lld failed", runner.failed, total);
+    fprintf(stdout, "\n");
 
-
-    Cmd cmd = {};
-    for (usize i = 0; i < files.count; ++i)
-    {
-        auto& file = files[i];
-        bool skip_build_file = memory_equals(file.name.data, file.name.size, "Test.cpp", 8);
-        if (!file.name.ends_with(".cpp") || skip_build_file)
-            continue;
-        cmd.create_executable({.incremental_build = true,
-                               .debug = true,
-                               .std = FlagsSTD::CPP20,
-                              });
-        cmd.source_file(file.name);
-
-        // cmd.add_include_path("./inner/");
-        // cmd.include_sources_from_folder("./inner/");
-
-        StrBuilder output(get_global_allocator());
-        output.append(file.name.data, file.name.size - 4);
-        output.append_null(false);
-        cmd.output_file(output.data);
-
-        bool run = true;
-        if (!cmd.build(run, force_rebuilt)) return 1;
-    }
-    return 0;
+    return runner.failed > 0 ? 1 : 0;
 }

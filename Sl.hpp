@@ -109,13 +109,13 @@
 #define DEFER_RETURN(res) do { result = res; goto end; } while(0)
 #endif // DEFER_RETURN
 
-#ifndef IF_CONSTEXPR
+#ifndef SL_CONSTEXPR
 #   if __cplusplus >= 201703L
-#       define IF_CONSTEXPR if constexpr
+#       define SL_CONSTEXPR constexpr
 #   else
-#       define IF_CONSTEXPR if
+#       define SL_CONSTEXPR
 #   endif // __cplusplus >= 201703L
-#endif // IF_CONSTEXPR
+#endif // SL_CONSTEXPR
 
 #ifndef SL_THREAD_LOCAL
 #   if defined(_MSC_VER)
@@ -367,8 +367,11 @@ namespace Sl
         Array& operator<<(Args&&... args) noexcept { push(std::forward<Args>(args)...); return *this; }
         bool contains(T val) const { return find_first(val) != INVALID_INDEX; }
         T& operator[](usize index) noexcept { return get(index); }
+        const T& operator[](usize index) const noexcept { return _data[index]; }
         T* begin() noexcept { return _data; }
+        const T* begin() const noexcept { return _data; }
         T* end() noexcept { return _data + _count; }
+        const T* end() const noexcept { return _data + _count; }
         usize size_of_t() const noexcept { return ALIGNMENT(sizeof(T), alignof(T)); }
 
         T&& pop() noexcept
@@ -874,8 +877,6 @@ namespace Sl
             K key;
             V value;
             u64 hash;
-
-            Entry(K&& k, V&& v) : key(std::move(k)), value(std::move(v)), hash(FREE_HASH) {}
         };
     public:
         static const u64 FREE_HASH        = 0;
@@ -906,12 +907,12 @@ namespace Sl
 
         bool is_empty() const noexcept { return _count == 0; }
 
-        bool contains(const K& key) const noexcept { return get(key) != nullptr; }
+        bool contains(const K& key) noexcept { return get(key) != nullptr; }
 
         template<typename... Args>
         void insert(K&& key, Args&&... args) noexcept
         {
-            if (++_count > _table.capacity() * _max_load) grow();
+            if (_count + 1 > _table.capacity() * _max_load) grow();
 
             auto capacity = _table.capacity();
             auto _hash = hash(key);
@@ -920,12 +921,18 @@ namespace Sl
             for (usize i = 0; i < capacity; ++i) {
                usize probe = (_index + i) % capacity;
                auto& slot = _table[probe];
-               if (slot.hash < FIRST_VALID_HASH) {
-                   ::new (&slot.value) V(std::forward<Args>(args)...);
-                   slot.key = key;
-                   slot.hash = _hash;
-                   return;
-               }
+                if (slot.hash == _hash && slot.key == key) {
+                    slot.value.~V();
+                    ::new (&slot.value) V(std::forward<Args>(args)...);
+                    return;
+                }
+                if (slot.hash < FIRST_VALID_HASH) {
+                    ::new (&slot.key) K(key);
+                    ::new (&slot.value) V(std::forward<Args>(args)...);
+                    slot.hash = _hash;
+                    ++_count;
+                    return;
+                }
             }
             grow();
             insert(std::move(key), std::forward<Args>(args)...);
@@ -934,7 +941,7 @@ namespace Sl
         template<typename... Args>
         void insert(K& key, Args&&... args) noexcept
         {
-            if (++_count > _table.capacity() * _max_load) grow();
+            if (_count + 1 > _table.capacity() * _max_load) grow();
             auto capacity = _table.capacity();
             auto _hash = hash(key);
             auto _index = _hash & (capacity - 1);
@@ -942,10 +949,16 @@ namespace Sl
             for (usize i = 0; i < capacity; ++i) {
                 usize probe = (_index + i) % capacity;
                 auto& slot = _table[probe];
-                if (slot.hash < FIRST_VALID_HASH) {
+                if (slot.hash == _hash && slot.key == key) {
+                    slot.value.~V();
                     ::new (&slot.value) V(std::forward<Args>(args)...);
-                    slot.key = std::move(key);
+                    return;
+                }
+                if (slot.hash < FIRST_VALID_HASH) {
+                    ::new (&slot.key) K(std::move(key));
+                    ::new (&slot.value) V(std::forward<Args>(args)...);
                     slot.hash = _hash;
+                    ++_count;
                     return;
                 }
             }
@@ -989,6 +1002,7 @@ namespace Sl
                 if (slot.hash == _hash && slot.key == key) {
                     slot.hash = DEAD_HASH;
                     --_count;
+                    slot.key.~K();
                     slot.value.~V();
                     return true;
                 }
@@ -999,7 +1013,7 @@ namespace Sl
         template<typename Function>
         void forEach(Function&& func) const noexcept {
             for (size_t i = 0; i < _table.capacity(); ++i) {
-                Entry& slot = _table[i];
+                const Entry& slot = _table[i];
 
                 if (slot.hash >= FIRST_VALID_HASH) func(slot.key, slot.value);
             }
@@ -1008,7 +1022,7 @@ namespace Sl
         inline u64 hash(const K& key) const noexcept
         {
             u64 res = 0;
-            IF_CONSTEXPR(Hash_fn != nullptr) {
+            if SL_CONSTEXPR (Hash_fn != nullptr) {
                 res = Hash_fn(_seed, key, _hasher);
             } else {
                 res = _hasher(_seed, &key, sizeof(key));
@@ -1027,7 +1041,7 @@ namespace Sl
         restart:
             new_table.reserve(new_capacity);
             new_table.set_count(new_capacity);
-            for (auto& slot : new_table) slot.hash = FREE_HASH;
+            memset(new_table.data(), 0, sizeof(Entry) * new_table.capacity());
 
             _count = 0;
             for (usize i = 0; i < _table.capacity(); ++i) {
@@ -1035,11 +1049,13 @@ namespace Sl
                 if (slot.hash >= FIRST_VALID_HASH) {
                     if (!insert_inner(new_table, std::move(slot.key), std::move(slot.value)))
                     {
+                        for (usize j = 0; j < new_table.capacity(); ++j)
+                            if (new_table[j].hash >= FIRST_VALID_HASH)
+                                new_table[j].value.~V();
                         new_table.set_count(0);
                         new_capacity = next_power_of_two(new_capacity * _grow_factor);
                         goto restart;
                     }
-                    // ++_count;
                 }
             }
             _table.cleanup();
@@ -1081,14 +1097,11 @@ namespace Sl
             n |= n >> 4;
             n |= n >> 8;
             n |= n >> 16;
-            n |= n >> 32;
+            if SL_CONSTEXPR (sizeof(usize) > 4) n |= n >> 32;
             return n + 1;
         }
         bool insert_inner(Array<Entry>& table, K&& key, V&& value) noexcept
         {
-            ++_count;
-            ASSERT_TRUE(_count < table.capacity());
-
             auto capacity = table.capacity();
             auto _hash = hash(key);
             auto _index = _hash & (capacity - 1);
@@ -1097,9 +1110,10 @@ namespace Sl
                 auto& slot = table[probe];
 
                 if (slot.hash < FIRST_VALID_HASH) {
-                    slot.key = std::move(key);
-                    slot.value = std::move(value);
+                    ::new (&slot.key) K(std::move(key));
+                    ::new (&slot.value) V(std::move(value));
                     slot.hash = _hash;
+                    ++_count;
                     return true;
                 }
             }
@@ -1251,9 +1265,9 @@ namespace Sl
 		{
     		const ptrdiff_t offset = ((ptrdiff_t)ptr) - ((ptrdiff_t)base_ptr);
 
-            const auto bits = sizeof(RelativeT) * 8 - 1;
-           	const s64 max_offset = ((1ll << (bits - 1)) - 1) * 2;
-    		const s64 min_offset = ((1LL << bits));
+            const auto bits = sizeof(RelativeT) * 8;
+           	const s64 max_offset = (1ll << (bits - 1)) - 1;
+    		const s64 min_offset = -(1ll << (bits - 1));
     		ASSERT(offset <= max_offset && offset >= min_offset,
     		    "Offset exceded max size of relative_index type, change RelativeT to a bigger size");
 
@@ -1345,21 +1359,23 @@ namespace Sl
 
     void* LinearAllocator::allocate(usize size, u16 alignment)
     {
-        size = ALIGNMENT(size, alignment);
         if (data == nullptr) {
             if (total_size == 0) total_size = SL_GLOBAL_ALLOCATOR_INIT_SIZE;
-            const auto allocated_size = MAX(total_size, size);
+            const usize aligned_first = ALIGNMENT(size, alignment);
+            const auto allocated_size = MAX(total_size, aligned_first);
             this->total_size = allocated_size;
             this->data = (char*)SL_ALLOCATOR_MALLOC(allocated_size);
             ASSERT_DEBUG(data != nullptr);
         }
         ASSERT(cursor <= total_size, "Cursor went past total size (possible memory corruption)");
 
-        if (cursor + size > total_size)
+        uintptr_t ptr_value = (uintptr_t)data + cursor;
+        ptr_value = (ptr_value + alignment - 1) & ~(uintptr_t)(alignment - 1);
+        if (ptr_value + size > (uintptr_t)data + total_size)
             return (void*)NULL;
 
-        void* new_ptr = data + cursor;
-        cursor += size;
+        void* new_ptr = (void*)ptr_value;
+        cursor = ptr_value - (uintptr_t)data + size;
         return new_ptr;
     }
 
@@ -1415,14 +1431,17 @@ namespace Sl
 
     void* StackAllocator::allocate(usize size, u16 alignment)
     {
-        size = ALIGNMENT(size, alignment);
         if (begin == nullptr) {
             if (total_size < 1) total_size = SL_GLOBAL_ALLOCATOR_INIT_SIZE;
-            begin = (char*)SL_ALLOCATOR_MALLOC(total_size);
+            const usize aligned_first = ALIGNMENT(size, alignment);
+            const auto alloc_size = MAX(total_size, aligned_first);
+            begin = (char*)SL_ALLOCATOR_MALLOC(alloc_size);
+            this->total_size = alloc_size;
             this->current = this->begin;
-            this->end = ((char*)this->begin) + total_size;
+            this->end = ((char*)this->begin) + alloc_size;
         }
 
+        current = (void*)ALIGNMENT((usize)current, alignment);
         if ((char*)current + size > end)
             return nullptr;
 
@@ -1493,10 +1512,9 @@ namespace Sl
     {
         UNUSED(alignment);
         if (this->root == nullptr) {
-            const usize total_size = (usize)chunk_count * (usize)chunk_size;
-
             if(this->chunk_count < 1) this->chunk_count = 32;
             if(this->chunk_size < 1) this->chunk_size = SL_GLOBAL_ALLOCATOR_INIT_SIZE / 32;
+            const usize total_size = (usize)chunk_count * (usize)chunk_size;
             this->pool = nullptr;
             this->root = (PoolChunk*)SL_ALLOCATOR_MALLOC(total_size);
             ASSERT_DEBUG(this->root != nullptr);
@@ -1562,7 +1580,7 @@ namespace Sl
 
         for (usize i = chunk_size; i < total_size; i += chunk_size)
         {
-            current_block->next = (PoolChunk*)((char*)root + i);
+            current_block->next = static_cast<PoolChunk*>(static_cast<void*>(reinterpret_cast<char*>(root) + i));
             current_block = current_block->next;
         }
         current_block->next = NULL;
@@ -1590,13 +1608,12 @@ namespace Sl
 
     void* ArenaAllocator::allocate(usize size, u16 alignment)
     {
-        const usize aligned_size = ALIGNMENT(size, alignment);
-
         ArenaRegion* region = NULL;
         bool found_region = false;
         for (usize i = this->_current_region_index; i < _regions.count(); ++i) {
             region = &_regions.get(i);
-            if (region->cursor + aligned_size <= region->capacity || region->data == NULL) {
+            usize aligned_cursor = ALIGNMENT(region->cursor, alignment);
+            if (aligned_cursor + size <= region->capacity || region->data == NULL) {
                 found_region = true;
                 this->_current_region_index = i;
                 break;
@@ -1609,14 +1626,16 @@ namespace Sl
         }
 
         if (region->data == NULL) {
-            const usize allocated_size = MAX(aligned_size, _region_size);
+            const usize allocated_size = MAX(ALIGNMENT(size, alignment), _region_size);
             region->cursor = 0;
             region->capacity = allocated_size;
             region->data = (char*)SL_ALLOCATOR_MALLOC(allocated_size);
             ASSERT_DEBUG(region->data != nullptr);
         }
+
+        region->cursor = ALIGNMENT(region->cursor, alignment);
         void* new_ptr = (void*)(region->data + region->cursor);
-        region->cursor += aligned_size;
+        region->cursor += size;
         return new_ptr;
     }
 
@@ -1793,9 +1812,9 @@ namespace Sl
             } else {
                 char buf[4096];
                 va_copy(args_copy, args);
-                vsnprintf(buf, sizeof(buf), format, args_copy);
+                auto written = vsnprintf(buf, sizeof(buf), format, args_copy);
                 va_end(args_copy);
-                append(buf, static_cast<usize>(size));
+                append(buf, static_cast<usize>(MIN(size, written)));
             }
         }
         va_end(args);
@@ -1950,6 +1969,7 @@ namespace Sl
 
         if (ptr1_size != ptr2_size) return ((ptrdiff_t) ptr1_size - (ptrdiff_t)ptr2_size);
 
+        if (ptr2_size == 0) return 0;
         return memcmp(ptr1, ptr2, ptr2_size);
     }
 
@@ -1960,7 +1980,7 @@ namespace Sl
         if (src == nullptr || dest == nullptr) return;
 
         const usize copy_size = MIN(dest_size, src_size);
-        memcpy(dest, src, copy_size);
+        memmove(dest, src, copy_size);
     }
 
     void memory_zero(void* src, usize size) noexcept
@@ -2037,6 +2057,7 @@ namespace Sl
         if (ptr == nullptr) return nullptr;
 
         void* new_ptr = allocator.allocate(size + 1);
+        if (new_ptr == nullptr) return nullptr;
         memory_copy(new_ptr, size, ptr, size);
         ((char*)new_ptr)[size] = '\0';
         return new_ptr;
