@@ -2259,7 +2259,7 @@ namespace Sl
                         if (!execute(options).wait()) {
                             close_file(dependency_file);
                             log_set_current(saved_logger);
-                            log_error("Failed to get dependencies of \"" SV_FORMAT "\"", SV_ARG(file));
+                            log_error("Failed to get dependencies of file: \"" SV_FORMAT "\"\n", SV_ARG(file));
                             return false;
                         }
                         close_file(dependency_file);

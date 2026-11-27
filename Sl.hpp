@@ -13,6 +13,7 @@
 #include <string.h>
 #include <stdarg.h>
 #include <functional>
+#include <algorithm>
 
 // You can config this values
 // By defining macro before including Sl.h
@@ -25,15 +26,6 @@
 #ifndef SL_ENABLE_ASSERT
 #   define SL_ENABLE_ASSERT 1
 #endif //SL_ENABLE_ASSERT
-
-// If disabled Arrays and HashMaps will not take ownership and call destuctors when cleared
-//   This is just a default value, you can still change it when creating an instance of Array/HashMap:
-//  Array<YourType, false> arr = {};
-//  arr.cleanup(); // <--- won't call destructor
-// This feature is needed, if you don't care about ownership of the Type
-#ifndef SL_ARRAY_CPP_COMPLIANT
-#   define SL_ARRAY_CPP_COMPLIANT true
-#endif // SL_ARRAY_CPP_COMPLIANT
 
 #ifndef SL_ARRAY_REALLOC
 #   define SL_ARRAY_REALLOC(ptr, size) realloc((ptr), (size))
@@ -64,24 +56,17 @@
 #endif // SL_ALLOCATOR_INIT_SIZE
 
 //---------------------------
-
-#if defined(_MSC_VER)
-#   define Sl_EXPORT __declspec(dllexport)
-#   define Sl_IMPORT __declspec(dllimport)
-#else
-#   define Sl_EXPORT __attribute__((visibility("default")))
-#   define Sl_IMPORT
-#endif // _MSC_VER
-
 #ifndef Sl_DEF
 #define Sl_DEF
 #endif // Sl_DEF
 
 #ifndef SL_PRINTF_FORMATER
 #   if defined(__GNUC__) || defined(__clang__)
-#       define SL_PRINTF_FORMATER(fmt, args) __attribute__((format(printf, fmt, args)))
+#       define SL_PRINTF_FORMATER(fmt, args) __attribute__((format(printf, (fmt), (args))))
+#   elif defined(_MSC_VER)
+#       define SL_PRINTF_FORMATER(fmt, args) __declspec(format(printf, (fmt), (args)))
 #   else
-#       define SL_PRINTF_FORMATER(fmt, args) // msvc...
+#       define SL_PRINTF_FORMATER(fmt, args)
 #   endif
 #endif // SL_PRINTF_FORMATER
 
@@ -93,9 +78,9 @@
 #define TODO(str) do { fprintf(stderr, "%s:%d: [TODO] %s\n", __FILE__, __LINE__, (str)); DEBUG_BREAK(); exit(1); } while(0)
 #endif // TODO
 
-#ifndef UNUSED
-#define UNUSED(v) ((void)(v))
-#endif // UNUSED
+#ifndef DBG
+#define DBG(...) do { fprintf(stdout, "%s:%d: [DEBUG] ", __FILE__, __LINE__); fprintf(stdout, __VA_ARGS__); fprintf(stdout, "\n"); } while(0)
+#endif // DBG
 
 #ifndef ARRAY_LEN
 #define ARRAY_LEN(a) (sizeof((a)) / sizeof((a)[0]))
@@ -106,7 +91,7 @@
 #endif // STR_LIT_SIZE
 
 #ifndef DEFER_RETURN
-#define DEFER_RETURN(res) do { result = res; goto end; } while(0)
+#define DEFER_RETURN(res) do { result = (res); goto end; } while(0)
 #endif // DEFER_RETURN
 
 #ifndef SL_CONSTEXPR
@@ -132,25 +117,17 @@
 #   endif
 #endif // SL_THREAD_LOCAL
 
-#ifndef MAX
-#define MAX(x, y) ((x) > (y) ? (x) : (y))
-#endif // MAX
-
-#ifndef MIN
-#define MIN(x, y) ((x) < (y) ? (x) : (y))
-#endif // MIN
-
-#ifndef SWAP
-#define SWAP(a, b) do { auto temp___ = (a); (a) = (b); (b) = temp___; } while (0)
-#endif // SWAP
-
 #ifndef ALIGNMENT
-#define ALIGNMENT(val, alignment) ((alignment) == 0 ? (val) : (((val) + (alignment) - 1) & ~((alignment) - 1)))
+#define ALIGNMENT(val, alignment) ((alignment) == 0 ? (val) : (((val) + (alignment) - 1) / (alignment) * (alignment)))
 #endif // ALIGNMENT
 
 #ifndef DISABLE
 #define DISABLE if(0)
 #endif // DISABLE
+
+#ifndef UNUSED
+#define UNUSED(v) ((void)(v))
+#endif // UNUSED
 
 namespace Sl
 {
@@ -211,21 +188,21 @@ namespace Sl
 namespace Sl
 {
     struct Allocator;
-    void memory_set(void* src, u8 data, usize size) noexcept;
-    void memory_zero(void* src, usize size) noexcept;
-    void memory_copy(void* dest, usize dest_size, const void* src, usize src_size) noexcept;
-    ptrdiff_t memory_compare(const void* ptr1, usize ptr1_size, const void* ptr2, usize ptr2_size) noexcept;
-    bool memory_equals(const void* ptr1, usize ptr1_size, const void* ptr2, usize ptr2_size) noexcept;
-    usize memory_strlen(const char* ptr) noexcept;
-    usize memory_wstrlen(const wchar_t* ptr) noexcept; // returns size in bytes
-    void* memory_format(Allocator& allocator, usize& size_out, const char* format, ...) noexcept SL_PRINTF_FORMATER(3, 4);
-    void* memory_format(Allocator& allocator, usize& size_out, const char* format, va_list args) noexcept;
-    void* memory_duplicate(Allocator& allocator, const void* ptr) noexcept; // also puts NULL at the end
-    void* memory_duplicate(Allocator& allocator, const void* ptr, usize size) noexcept;
+    Sl_DEF void memory_set(void* src, u8 data, usize size) noexcept;
+    Sl_DEF void memory_zero(void* src, usize size) noexcept;
+    Sl_DEF void memory_copy(void* dest, usize dest_size, const void* src, usize src_size) noexcept;
+    Sl_DEF ptrdiff_t memory_compare(const void* ptr1, usize ptr1_size, const void* ptr2, usize ptr2_size) noexcept;
+    Sl_DEF bool memory_equals(const void* ptr1, usize ptr1_size, const void* ptr2, usize ptr2_size) noexcept;
+    Sl_DEF usize memory_strlen(const char* ptr) noexcept;
+    Sl_DEF usize memory_wstrlen(const wchar_t* ptr) noexcept; // returns size in bytes
+    Sl_DEF void* memory_format(Allocator& allocator, usize& size_out, const char* format, ...) noexcept SL_PRINTF_FORMATER(3, 4);
+    Sl_DEF void* memory_format(Allocator& allocator, usize& size_out, const char* format, va_list args) noexcept;
+    Sl_DEF void* memory_duplicate(Allocator& allocator, const void* ptr) noexcept; // also puts NULL at the end
+    Sl_DEF void* memory_duplicate(Allocator& allocator, const void* ptr, usize size) noexcept;
 
     // Use macros ASSERT and ASSERT_DEBUG
-    void assert_default_(bool condition, const char* file_name, int line, const char* text) noexcept;
-    void assert_debug_(bool condition, const char* file_name, int line, const char* text) noexcept;
+    Sl_DEF void assert_default_(bool condition, const char* file_name, int line, const char* text) noexcept;
+    Sl_DEF void assert_debug_(bool condition, const char* file_name, int line, const char* text) noexcept;
 
     // Base class for snapshot type erasure (used by Allocator virtual interface)
     struct SnapshotBase
@@ -265,10 +242,11 @@ namespace Sl
         Allocator* _allocator; // Optional, if set: it will allocate memory from this allocator istead of SL_ARRAY_REALLOC
         float grow_rate;
     public:
-        static const usize INVALID_INDEX = -1;
+        static constexpr usize INVALID_INDEX = -1;
 
         Array(Allocator* allocator = nullptr, float grow_rate = 2.0)
         {
+            ASSERT_DEBUG(grow_rate > 1.0);
             this->_allocator = allocator;
             this->_data = nullptr;
             this->_capacity = 0;
@@ -280,7 +258,8 @@ namespace Sl
         void push(Args&&... args) noexcept
         {
             resize(_count + 1);
-            ::new (_data + _count++) T(std::forward<Args>(args)...);
+            ::new (_data + _count) T(std::forward<Args>(args)...);
+            ++_count;
         }
 
         void push_many(const T* new_data, usize new_count) noexcept
@@ -290,7 +269,8 @@ namespace Sl
 
             resize(this->_count + new_count);
             for (usize i = 0; i < new_count; ++i)
-                _data[this->_count++] = new_data[i];
+                ::new (_data + _count + i) T(new_data[i]);
+            _count += new_count;
         }
 
         T* data() const { return _data; };
@@ -316,12 +296,14 @@ namespace Sl
 
         void remove_unordered(usize index) noexcept
         {
-            ASSERT(_count > 0 && index <= _count, "Index out of range");
+            ASSERT(_count > 0 && index < _count, "Index out of range");
             if (_count == 0 || index >= _count) return;
 
             // I don't know what's std::vector devs were smoking
             if (index != _count - 1) {
-                std::swap(_data[index], _data[--_count]);
+                _data[index] = std::move(_data[_count - 1]);
+                _data[_count - 1].~T();
+                --_count;
             } else {
                 _data[index].~T();
                 --_count;
@@ -374,10 +356,12 @@ namespace Sl
         const T* end() const noexcept { return _data + _count; }
         usize size_of_t() const noexcept { return ALIGNMENT(sizeof(T), alignof(T)); }
 
-        T&& pop() noexcept
+        T pop() noexcept
         {
             ASSERT(_count > 0, "Cannot pop from empty array");
-            return std::move(_data[--_count]);
+            T result = std::move(_data[_count - 1]);
+            _data[--_count].~T();
+            return result;
         }
 
         // Does not shrink, if needed: use reserve()
@@ -387,7 +371,10 @@ namespace Sl
             {
                 auto old_capacity = _capacity;
                 if (_capacity == 0) _capacity = 32;
-                while (_capacity < needed_capacity) _capacity *= grow_rate;
+                while (_capacity < needed_capacity) {
+                    const usize next = _capacity * grow_rate;
+                    _capacity = next > _capacity ? next : _capacity + 1;                    
+                }
 
                 if (_allocator)
                     _data = (T*)_allocator->reallocate(_data, old_capacity * ALIGNMENT(sizeof(T), alignof(T)), _capacity * ALIGNMENT(sizeof(T), alignof(T)));
@@ -416,8 +403,8 @@ namespace Sl
                 ASSERT_DEBUG(new_data != nullptr);
                 const auto new_count = needed_capacity < _count ? needed_capacity : _count;
                 for (usize i = 0; i < new_count; ++i)
-                    new_data[i] = std::move(_data[i]);
-                for (usize i = new_count; i < _count; ++i)
+                    ::new (new_data + i) T(std::move(_data[i]));
+                for (usize i = 0; i < _count; ++i)
                     _data[i].~T();
                 if (!_allocator) SL_ARRAY_FREE(_data);
                 _data = new_data;
@@ -477,23 +464,24 @@ namespace Sl
             _capacity = 0;
         }
 
-        Array& operator=(Array& arr) noexcept
+        Array& operator=(Array&& other) noexcept
         {
-            if ((void*) this != (void*) &arr) {
+            if ((void*) this != (void*) &other) {
                 cleanup();
-                this->_data = arr._data;
-                this->_count = arr._count;
-                this->_capacity = arr._capacity;
-                arr._data = nullptr;
-                arr._count = 0;
-                arr._capacity = 0;
+                _data = other._data;
+                _capacity = other._capacity;
+                _count = other._count;
+                _allocator = other._allocator;
+                grow_rate = other.grow_rate;
+                other._data = nullptr;
+                other._capacity = 0;
+                other._count = 0;
             }
             return *this;
         }
 
-        // Array& operator=(Array<T> arr) = delete;
-        // Array& operator=(const Array<T>&& arr) = delete;
-        // Array& operator=(const Array& arr) = delete;
+        Array(const Array&) = delete;
+        Array& operator=(const Array&) = delete;
     };
 
     // * Uses SL_LOCAL_ARRAY_INIT_SIZE stack storage initially.
@@ -546,12 +534,17 @@ namespace Sl
                     new_data = (T*)_allocator->allocate(size_of_t() * _allocated_capacity);
                 else
                     new_data = (T*)SL_ARRAY_REALLOC(nullptr, size_of_t() * _allocated_capacity);
-                memory_copy(new_data, size_of_t() * SL_LOCAL_ARRAY_INIT_SIZE, _data, size_of_t() * SL_LOCAL_ARRAY_INIT_SIZE);
+                ASSERT_DEBUG(new_data != nullptr);
+                for (usize i = 0; i < _count; ++i) {
+                    ::new (new_data + i) T(std::move(_data[i]));
+                    _data[i].~T();
+                }
                 _data = new_data;
             } else if (_count + 1 > _allocated_capacity && is_heap_allocated()) {
                 resize(_count + 1);
             }
-            ::new (_data + _count++) T(std::forward<Args>(args)...);
+            ::new (_data + _count) T(std::forward<Args>(args)...);
+            ++_count;
         }
 
         T& get(usize index) noexcept
@@ -578,35 +571,49 @@ namespace Sl
         {
             if (needed_capacity > _allocated_capacity)
             {
-                auto old_capacity = _allocated_capacity;
+                usize old_capacity = _allocated_capacity;
                 if (_allocated_capacity == 0) _allocated_capacity = 32;
                 while (_allocated_capacity < needed_capacity) _allocated_capacity *= 2;
 
+                T* new_data;
                 if (_allocator)
-                    _data = (T*)_allocator->reallocate(_data, old_capacity * size_of_t(), _allocated_capacity * size_of_t());
+                    new_data = (T*)_allocator->allocate(_allocated_capacity * size_of_t());
                 else
-                    _data = (T*)SL_ARRAY_REALLOC(_data, _allocated_capacity * size_of_t());
-                ASSERT_DEBUG(_data != nullptr);
+                    new_data = (T*)SL_ARRAY_REALLOC(nullptr, _allocated_capacity * size_of_t());
+                ASSERT_DEBUG(new_data != nullptr);
+                if (new_data == nullptr) { _allocated_capacity = old_capacity; return; }
+
+                for (usize i = 0; i < _count; ++i) {
+                    ::new (new_data + i) T(std::move(_data[i]));
+                    _data[i].~T();
+                }
+                if (_is_heap_allocated && !_allocator)
+                    SL_ARRAY_FREE(_data);
+                _data = new_data;
+                _is_heap_allocated = true;
             }
         }
 
-        T&& pop() noexcept
+        T pop() noexcept
         {
             ASSERT(_count > 0, "Cannot pop from empty array");
-            return std::move(_data[--_count]);
+            T result = std::move(_data[_count - 1]);
+            _data[--_count].~T();
+            return result;
         }
 
         void remove_unordered(usize index) noexcept
         {
-            ASSERT(_count > 0 && index <= _count, "Index out of range");
+            ASSERT(_count > 0 && index < _count, "Index out of range");
             if (_count == 0 || index >= _count) return;
 
             if (index != _count - 1) {
-                std::swap(_data[index], _data[--_count]);
+                _data[index] = std::move(_data[_count - 1]);
+                _data[_count - 1].~T();
             } else {
                 _data[index].~T();
-                --_count;
             }
+            --_count;                
         }
 
         void reverse() noexcept
@@ -653,6 +660,7 @@ namespace Sl
                 _data = (T*) &_storage;
                 _is_heap_allocated = false;
             }
+            _allocated_capacity = 0;
         }
 
         void memzero() noexcept
@@ -668,18 +676,18 @@ namespace Sl
         usize size_of_t() const noexcept { return ALIGNMENT(sizeof(T), alignof(T)); }
     };
 
-    Allocator* get_global_allocator() noexcept;
-    void set_global_allocator(Allocator& allocator) noexcept;
+    Sl_DEF Allocator* get_global_allocator() noexcept;
+    Sl_DEF void set_global_allocator(Allocator& allocator) noexcept;
     // Deallocates global allocator. You don't need to call it before calling set_global_allocator(), it will be done for you
-    void cleanup_global_allocator() noexcept;
+    Sl_DEF void cleanup_global_allocator() noexcept;
     // Allocates some memory from the global allocator. 0 alignment equals no alignment
-    void* temp_alloc(usize size, u16 alignment = sizeof(void*)) noexcept;
+    Sl_DEF void* temp_alloc(usize size, u16 alignment = sizeof(void*)) noexcept;
     // Make a "snapshot" of current state of the global allocator,
     //  in order to restore it later (basically deallocates used resources) by calling temp_end(snapshot);
-    SnapshotBase* temp_begin() noexcept;
+    Sl_DEF SnapshotBase* temp_begin() noexcept;
     // Restores state of the global allocator of when temp_begin() was called
     //  (!!! This doesnt actually free's any resources)
-    void temp_end(SnapshotBase* snapshot) noexcept;
+    Sl_DEF void temp_end(SnapshotBase* snapshot) noexcept;
     // Resets (but not free's!!) global allocator
     //  Only recomended if you know that you not use resources allocated by global allocator.
     //  Some ezbuild.h functions uses global_allocator, for example to strdup file names.
@@ -695,7 +703,7 @@ namespace Sl
     //      ScopedAllocator temp; // will call temp_end() at the end of the scope automatically
     //      // do some temporary allocations...
     //   }
-    void temp_reset() noexcept;
+    Sl_DEF void temp_reset() noexcept;
 
     // Saves state of the local/global allocator in the Constructor and restores state at the Destructor.
     struct ScopedAllocator
@@ -717,6 +725,8 @@ namespace Sl
         {
             _allocator_ref->rewind(_snapshot);
         }
+        ScopedAllocator(const ScopedAllocator&) = delete;
+        ScopedAllocator& operator=(const ScopedAllocator&) = delete;
     };
 
     struct ArenaSnapshotData
@@ -831,6 +841,7 @@ namespace Sl
 
         PoolAllocator(usize chunk_count = 32, usize chunk_size = SL_ALLOCATOR_INIT_SIZE / 32)
         {
+            ASSERT_DEBUG(chunk_size >= sizeof(PoolChunk));
             this->root = nullptr;
             this->pool = nullptr;
             this->chunk_count = chunk_count;
@@ -852,7 +863,7 @@ namespace Sl
         // * Hasher function is required to just hash the raw bytes
     // * Hash_fn in the template is optional function that will be called, when hashing is needed
     //  it will give callback to hasher, so you can decide what members and how you want to hash you class
-    u64 hasher_fn_default(usize seed, const void* key, usize key_len);
+    Sl_DEF u64 hasher_fn_default(u64 seed, const void* key, usize key_len);
 
     struct HashMapOptions
     {
@@ -861,13 +872,13 @@ namespace Sl
         float max_load = 0.80f;
         float grow_factor = 2.0f;
         Hasher_fn hasher = hasher_fn_default;
-        usize seed = 0;
+        u64 seed = 0;
         // Optional. If set: it will allocate memory from this allocator for Array table
         Allocator* allocator = nullptr;
     };
 
 
-    template<typename K, typename V, u64(*Hash_fn)(usize seed, const K& key, Hasher_fn callback) = nullptr>
+    template<typename K, typename V, u64(*Hash_fn)(u64 seed, const K& key, Hasher_fn callback) = nullptr>
     class HashMap {
         struct Info {
             u64 hash;
@@ -899,10 +910,15 @@ namespace Sl
             _grow_factor = opt.grow_factor;
             _table.set_allocator(opt.allocator);
 
-            const auto new_capacity = is_power_of_two(opt.initial_size) ? opt.initial_size : next_power_of_two(opt.initial_size);
+            const auto new_capacity =
+                is_power_of_two(opt.initial_size)
+                    ? opt.initial_size
+                    : next_power_of_two(opt.initial_size);
+
             _table.reserve(new_capacity);
+            for (usize i = 0; i < new_capacity; ++i)
+                ::new (_table.data() + i) Entry{ K{}, V{}, FREE_HASH };
             _table.set_count(new_capacity);
-            for (auto& slot : _table) slot.hash = FREE_HASH;
         }
 
         bool is_empty() const noexcept { return _count == 0; }
@@ -919,15 +935,17 @@ namespace Sl
             auto _index = _hash & (capacity - 1);
 
             for (usize i = 0; i < capacity; ++i) {
-               usize probe = (_index + i) % capacity;
-               auto& slot = _table[probe];
+                usize probe = (_index + i) % capacity;
+                auto& slot = _table[probe];
                 if (slot.hash == _hash && slot.key == key) {
                     slot.value.~V();
                     ::new (&slot.value) V(std::forward<Args>(args)...);
                     return;
                 }
                 if (slot.hash < FIRST_VALID_HASH) {
-                    ::new (&slot.key) K(key);
+                    slot.key.~K();
+                    slot.value.~V();
+                    ::new (&slot.key) K(std::move(key));
                     ::new (&slot.value) V(std::forward<Args>(args)...);
                     slot.hash = _hash;
                     ++_count;
@@ -955,6 +973,8 @@ namespace Sl
                     return;
                 }
                 if (slot.hash < FIRST_VALID_HASH) {
+                    slot.key.~K();
+                    slot.value.~V();
                     ::new (&slot.key) K(std::move(key));
                     ::new (&slot.value) V(std::forward<Args>(args)...);
                     slot.hash = _hash;
@@ -966,10 +986,7 @@ namespace Sl
             insert(std::move(key), std::forward<Args>(args)...);
         }
 
-        V* operator[](const K& key) noexcept
-        {
-            return get(key);
-        }
+        V* operator[](const K& key) noexcept { return get(key); }
 
         V* get(const K& key) noexcept
         {
@@ -981,7 +998,6 @@ namespace Sl
                 usize probe = (_index + i) % capacity;
                 auto& slot = _table[probe];
                 if (slot.hash == FREE_HASH) return nullptr;
-
                 if (slot.hash == _hash && slot.key == key)
                     return &slot.value;
             }
@@ -1004,6 +1020,8 @@ namespace Sl
                     --_count;
                     slot.key.~K();
                     slot.value.~V();
+                    ::new (&slot.key) K{};
+                    ::new (&slot.value) V{};
                     return true;
                 }
             }
@@ -1014,7 +1032,6 @@ namespace Sl
         void forEach(Function&& func) const noexcept {
             for (size_t i = 0; i < _table.capacity(); ++i) {
                 const Entry& slot = _table[i];
-
                 if (slot.hash >= FIRST_VALID_HASH) func(slot.key, slot.value);
             }
         }
@@ -1034,30 +1051,35 @@ namespace Sl
         void grow() noexcept
         {
             u64 new_capacity = _table.capacity() * _grow_factor;
-            if (!is_power_of_two(new_capacity)) {
+            if (!is_power_of_two(new_capacity))
                 new_capacity = next_power_of_two(new_capacity);
-            }
+
             Array<Entry> new_table {_table.allocator()};
         restart:
             new_table.reserve(new_capacity);
+            for (usize i = 0; i < new_capacity; ++i)
+                ::new (new_table.data() + i) Entry{ K{}, V{}, FREE_HASH };
             new_table.set_count(new_capacity);
-            memset(new_table.data(), 0, sizeof(Entry) * new_table.capacity());
 
             _count = 0;
             for (usize i = 0; i < _table.capacity(); ++i) {
                 auto& slot = _table[i];
                 if (slot.hash >= FIRST_VALID_HASH) {
-                    if (!insert_inner(new_table, std::move(slot.key), std::move(slot.value)))
-                    {
-                        for (usize j = 0; j < new_table.capacity(); ++j)
-                            if (new_table[j].hash >= FIRST_VALID_HASH)
-                                new_table[j].value.~V();
+                    if (!insert_inner(new_table, std::move(slot.key), std::move(slot.value))) {
+                        for (usize j = 0; j < new_table.capacity(); ++j) {
+                            auto& s = new_table[j];
+                            s.key.~K();
+                            s.value.~V();
+                            ::new (&s.key) K{};
+                            ::new (&s.value) V{};
+                        }
                         new_table.set_count(0);
                         new_capacity = next_power_of_two(new_capacity * _grow_factor);
                         goto restart;
                     }
                 }
             }
+
             _table.cleanup();
             _table.set_data(new_table.data());
             _table.set_capacity(new_table.capacity());
@@ -1069,8 +1091,11 @@ namespace Sl
             for (usize i = 0; i < _table.capacity(); ++i) {
                 auto& slot = _table[i];
                 if (slot.hash >= FIRST_VALID_HASH) {
-                    slot.hash = FREE_HASH;
+                    slot.key.~K();
                     slot.value.~V();
+                    ::new (&slot.key) K{};
+                    ::new (&slot.value) V{};
+                    slot.hash = FREE_HASH;
                 }
             }
             _count = 0;
@@ -1100,6 +1125,7 @@ namespace Sl
             if SL_CONSTEXPR (sizeof(usize) > 4) n |= n >> 32;
             return n + 1;
         }
+
         bool insert_inner(Array<Entry>& table, K&& key, V&& value) noexcept
         {
             auto capacity = table.capacity();
@@ -1110,6 +1136,8 @@ namespace Sl
                 auto& slot = table[probe];
 
                 if (slot.hash < FIRST_VALID_HASH) {
+                    slot.key.~K();
+                    slot.value.~V();
                     ::new (&slot.key) K(std::move(key));
                     ::new (&slot.value) V(std::move(value));
                     slot.hash = _hash;
@@ -1131,23 +1159,23 @@ namespace Sl
     };
 
     // call this functions
-    void log(const char* const format, ...) SL_PRINTF_FORMATER(1, 2); // LOG_EMPTY
-    void log_level(LogLevel level, const char* const format, ...) SL_PRINTF_FORMATER(2, 3);
-    void log_trace(const char* const format, ...) SL_PRINTF_FORMATER(1, 2);
-    void log_info(const char* const format, ...) SL_PRINTF_FORMATER(1, 2);
-    void log_warning(const char* const format, ...) SL_PRINTF_FORMATER(1, 2);
-    void log_error(const char* const format, ...) SL_PRINTF_FORMATER(1, 2);
+    Sl_DEF void log(const char* const format, ...) SL_PRINTF_FORMATER(1, 2); // LOG_EMPTY
+    Sl_DEF void log_level(LogLevel level, const char* const format, ...) SL_PRINTF_FORMATER(2, 3);
+    Sl_DEF void log_trace(const char* const format, ...) SL_PRINTF_FORMATER(1, 2);
+    Sl_DEF void log_info(const char* const format, ...) SL_PRINTF_FORMATER(1, 2);
+    Sl_DEF void log_warning(const char* const format, ...) SL_PRINTF_FORMATER(1, 2);
+    Sl_DEF void log_error(const char* const format, ...) SL_PRINTF_FORMATER(1, 2);
 
     typedef void (*Logger_handler)(LogLevel level, const char* const format, va_list args);
 
-    void log_set_current(Logger_handler log);
+    Sl_DEF void log_set_current(Logger_handler log);
     Logger_handler log_get_current();
 
     // Here's already implemented log function.
     // You can still create a custom one, and then set it using: log_set_current(your_log_function)
-    void logger_default(LogLevel level, const char* const format, va_list args);
-    void logger_colored(LogLevel level, const char* const format, va_list args);
-    void logger_muted(LogLevel level, const char* const format, va_list args);
+    Sl_DEF void logger_default(LogLevel level, const char* const format, va_list args);
+    Sl_DEF void logger_colored(LogLevel level, const char* const format, va_list args);
+    Sl_DEF void logger_muted(LogLevel level, const char* const format, va_list args);
 
     // Useful for changing log for current scope, for example: if you want to mute logger.
     struct ScopedLogger
@@ -1159,6 +1187,8 @@ namespace Sl
         ~ScopedLogger() {
             log_set_current(saved_logger);
         }
+        ScopedLogger(const ScopedLogger&) = delete;
+        ScopedLogger& operator=(const ScopedLogger&) = delete;
         Logger_handler saved_logger;
     };
 
@@ -1173,13 +1203,14 @@ namespace Sl
         u16 is_wide;
         u32 reserved;
 
-        static const usize INVALID_INDEX = -1;
+        static constexpr usize INVALID_INDEX = -1;
 
         StrView(const char* str, usize size, bool is_null_terminated, bool is_wide);
         StrView(const char* str, usize size);
         StrView(const char* str);
         StrView(const wchar_t* wstr);
-        StrView sub_view(usize start_index, usize size);
+        StrView();
+        StrView sub_view(usize start_index, usize end_index);
         StrView chop_left(usize count) noexcept;
         StrView chop_right(usize count) noexcept;
         StrView chop_left_by_delimeter(StrView delim) noexcept;
@@ -1212,7 +1243,7 @@ namespace Sl
         bool contains_non_ascii_char() const noexcept;
         bool operator==(const StrView& right) const noexcept;
         bool operator!=(const StrView& right) const noexcept;
-        static u64 hash(usize seed, const StrView& key, Hasher_fn callback);
+        static u64 hash(u64 seed, const StrView& key, Hasher_fn callback);
     };
 
     #define SB_FORMAT "%.*s"
@@ -1248,13 +1279,14 @@ namespace Sl
         StrBuilder& operator<<(unsigned long long val) noexcept;
         StrBuilder& operator<<(double val) noexcept;
         bool operator==(const StrBuilder& other) noexcept;
-        static u64 hash(usize seed, const StrBuilder& key, Hasher_fn callback);
+        static u64 hash(u64 seed, const StrBuilder& key, Hasher_fn callback);
     };
 
     // Example:
     //    auto relPtr  = REL_PTR(int, arr, 123);
     //    auto origPtr = relPtr[arr]; // returns 123
-    #define REL_PTR(RelativeT, base, ptr) Sl::RelPtr<decltype(base), decltype(ptr), RelativeT>((base), (ptr));
+    #define REL_PTR(RelativeT, base, ptr)\
+        Sl::RelPtr<decltype(base), decltype(ptr), RelativeT>((base), (ptr))
 
     // RelativeT must be signed numeric type, since you want to know offset from left and right
 	template <typename BasePtrT, typename PtrT, typename RelativeT = int32_t>
@@ -1266,44 +1298,54 @@ namespace Sl
     		const ptrdiff_t offset = ((ptrdiff_t)ptr) - ((ptrdiff_t)base_ptr);
 
             const auto bits = sizeof(RelativeT) * 8;
-           	const s64 max_offset = (1ll << (bits - 1)) - 1;
-    		const s64 min_offset = -(1ll << (bits - 1));
+            const s64 max_offset = (bits >= 64) ? INT64_MAX : ((1ll << (bits - 1)) - 1);
+            const s64 min_offset = (bits >= 64) ? INT64_MIN : (-(1ll << (bits - 1)));
     		ASSERT(offset <= max_offset && offset >= min_offset,
     		    "Offset exceded max size of relative_index type, change RelativeT to a bigger size");
 
             _relative_index = offset;
 		}
 
-		PtrT to_normal(const BasePtrT base_ptr) noexcept
+		PtrT to_normal(const BasePtrT base_ptr) const noexcept
 		{
 			return (PtrT) ((ptrdiff_t) base_ptr + (ptrdiff_t)_relative_index);
 		}
 
-		PtrT operator[](const BasePtrT base_ptr) noexcept
+		PtrT operator[](const BasePtrT base_ptr) const noexcept
 		{
     		return to_normal(base_ptr);
 		}
 	};
 
+    template<typename F>
     class Defer__ {
-    public:
-        using FuncPtr = std::function<void()>;
-
-        Defer__(FuncPtr func) : func_(func) {}
-        ~Defer__() noexcept { func_(); }
-        Defer__& operator=(const Defer__&) = delete;
+        F f;
         Defer__(const Defer__&) = delete;
-    private:
-        FuncPtr func_;
+        Defer__& operator=(const Defer__&) = delete;
+    public:
+        ~Defer__() noexcept { f(); }
+        explicit Defer__(F func) : f(func) {}
     };
+
+    template<typename F>
+    Defer__<F> make_defer(F f) { return Defer__<F>(f); }
 
     #ifndef DEFER_CONCAT
     #  define DEFER_CONCAT(a, b) a ## b
-    #endif // !DEFER_CONCAT
+    #endif
     #ifndef DEFER_CONCAT_EXPAND
-    #  define DEFER_CONCAT_EXPAND(a, b) DEFER_CONCAT(a,b)
-    #endif // !DEFER_CONCAT_EXPAND
-    #define defer(code) Sl::Defer__ DEFER_CONCAT_EXPAND(defer,__COUNTER__)([&](){code ;});
+    #  define DEFER_CONCAT_EXPAND(a, b) DEFER_CONCAT(a, b)
+    #endif
+    #ifndef SL_DEFER_UNIQUE
+    #  if defined(__COUNTER__)
+    #    define SL_DEFER_UNIQUE __COUNTER__
+    #  else
+    #    define SL_DEFER_UNIQUE __LINE__
+    #  endif
+    #endif
+    #define defer(code) \
+        auto DEFER_CONCAT_EXPAND(defer, SL_DEFER_UNIQUE) = \
+            Sl::make_defer([&]() { code; })
 } // namespace Sl
 
 #ifdef SL_IMPLEMENTATION
@@ -1362,15 +1404,14 @@ namespace Sl
         if (data == nullptr) {
             if (total_size == 0) total_size = SL_GLOBAL_ALLOCATOR_INIT_SIZE;
             const usize aligned_first = ALIGNMENT(size, alignment);
-            const auto allocated_size = MAX(total_size, aligned_first);
+            const auto allocated_size = std::max(total_size, aligned_first);
             this->total_size = allocated_size;
             this->data = (char*)SL_ALLOCATOR_MALLOC(allocated_size);
             ASSERT_DEBUG(data != nullptr);
         }
         ASSERT(cursor <= total_size, "Cursor went past total size (possible memory corruption)");
 
-        uintptr_t ptr_value = (uintptr_t)data + cursor;
-        ptr_value = (ptr_value + alignment - 1) & ~(uintptr_t)(alignment - 1);
+        uintptr_t ptr_value = ALIGNMENT((uintptr_t)data + cursor, alignment);
         if (ptr_value + size > (uintptr_t)data + total_size)
             return (void*)NULL;
 
@@ -1434,7 +1475,7 @@ namespace Sl
         if (begin == nullptr) {
             if (total_size < 1) total_size = SL_GLOBAL_ALLOCATOR_INIT_SIZE;
             const usize aligned_first = ALIGNMENT(size, alignment);
-            const auto alloc_size = MAX(total_size, aligned_first);
+            const auto alloc_size = std::max(total_size, aligned_first);
             begin = (char*)SL_ALLOCATOR_MALLOC(alloc_size);
             this->total_size = alloc_size;
             this->current = this->begin;
@@ -1577,6 +1618,7 @@ namespace Sl
 
         pool = root;
         PoolChunk* current_block = pool;
+        if (!current_block) return;
 
         for (usize i = chunk_size; i < total_size; i += chunk_size)
         {
@@ -1626,7 +1668,7 @@ namespace Sl
         }
 
         if (region->data == NULL) {
-            const usize allocated_size = MAX(ALIGNMENT(size, alignment), _region_size);
+            const usize allocated_size = std::max(ALIGNMENT(size, alignment), _region_size);
             region->cursor = 0;
             region->capacity = allocated_size;
             region->data = (char*)SL_ALLOCATOR_MALLOC(allocated_size);
@@ -1708,7 +1750,7 @@ namespace Sl
         }
     }
 
-        StrBuilder& StrBuilder::append(const char* str, usize size) noexcept
+    StrBuilder& StrBuilder::append(const char* str, usize size) noexcept
     {
         if (size > 0 && str) {
             push_many(str, size);
@@ -1805,6 +1847,8 @@ namespace Sl
         if (size > 0) {
             if (_allocator) {
                 auto* str = (char*)_allocator->allocate(size+1);
+                ASSERT_DEBUG(str != nullptr);
+
                 va_copy(args_copy, args);
                 vsnprintf(str, size+1, format, args_copy);
                 va_end(args_copy);
@@ -1814,7 +1858,10 @@ namespace Sl
                 va_copy(args_copy, args);
                 auto written = vsnprintf(buf, sizeof(buf), format, args_copy);
                 va_end(args_copy);
-                append(buf, static_cast<usize>(MIN(size, written)));
+                if (written > 0) {
+                    const int max_chars = static_cast<int>(sizeof(buf)) - 1;
+                    append(buf, static_cast<usize>(std::min(written, max_chars)));
+                }
             }
         }
         va_end(args);
@@ -1828,16 +1875,15 @@ namespace Sl
 
     char* StrBuilder::to_cstring_alloc(Allocator* allocator) const noexcept
     {
-        usize size = _count * sizeof(char);
-        char* str;
-        if (allocator == nullptr) allocator = _allocator;
-        if (allocator) str = (char*)allocator->allocate(size + 1);
-        else return nullptr;
-        ASSERT_DEBUG(str);
-
-        if (_data && size > 0)
-            memory_copy(str, size, _data, size);
-        str[size] = '\0';
+        Allocator* a = allocator ? allocator : _allocator;
+        if (!a) { ASSERT_DEBUG(a); return nullptr; }
+        char* str = (char*)a->allocate(_count + 1);
+        if (!str) {
+            ASSERT_DEBUG(str);
+            return nullptr;
+        }
+        if (_data && _count > 0) memory_copy(str, _count, _data, _count);
+        str[_count] = '\0';
         return str;
     }
 
@@ -1924,9 +1970,9 @@ namespace Sl
         if (_count != other._count) return false;
         return memory_equals((void*)_data, _count, (void*)other._data, other._count);
     }
-    u64 StrBuilder::hash(usize seed, const StrBuilder& key, Hasher_fn callback)
+    u64 StrBuilder::hash(u64 seed, const StrBuilder& key, Hasher_fn callback)
     {
-        ASSERT(callback, "Hasher function could not be null");
+        if (!callback) { ASSERT(callback, "Hasher function could not be null"); return 0; }
         return callback(seed, key.data(), key.count());
     }
 
@@ -1979,7 +2025,7 @@ namespace Sl
         ASSERT_NOT_NULL(dest);
         if (src == nullptr || dest == nullptr) return;
 
-        const usize copy_size = MIN(dest_size, src_size);
+        const usize copy_size = std::min(dest_size, src_size);
         memmove(dest, src, copy_size);
     }
 
@@ -1993,8 +2039,7 @@ namespace Sl
         ASSERT_NOT_NULL(src);
         if (src == nullptr) return;
 
-        for (usize i = 0; i < size; ++i)
-            ((char*) src)[i] = static_cast<char>(data);
+        memset(src, data, size);
     }
 
     usize memory_strlen(const char* ptr) noexcept
@@ -2029,16 +2074,20 @@ namespace Sl
 
     void* memory_format(Allocator& allocator, usize& size_out, const char* format, va_list args) noexcept
     {
+        size_out = 0;
         void* ptr = nullptr;
-        if (format == nullptr) return ptr;
+        if (format == nullptr) return nullptr;
 
         va_list args_copy;
         va_copy(args_copy, args);
-            size_out = vsnprintf(nullptr, 0, format, args_copy);
+            auto size_out_temp = vsnprintf(nullptr, 0, format, args_copy);
+            if (size_out_temp < 0) return nullptr;
+            size_out = size_out_temp;
         va_end(args_copy);
         if (size_out > 0) {
             ptr = allocator.allocate(size_out + 1);
-            size_out = vsnprintf((char*) ptr, size_out + 1, format, args);
+            size_out_temp = vsnprintf((char*) ptr, size_out + 1, format, args);
+            if (size_out_temp < 0) return nullptr;
         }
         return ptr;
     }
@@ -2201,6 +2250,11 @@ namespace Sl
         ASSERT_NOT_NULL(wstr);
         this->data = (const char*) wstr;
         this->size = memory_wstrlen(wstr);
+    }
+
+    StrView::StrView()
+        : data(nullptr), size(0), is_null_terminated(false), is_wide(false), reserved(0)
+    {
     }
 
     bool StrView::operator==(const StrView& right) const noexcept
@@ -2437,7 +2491,7 @@ namespace Sl
 
     StrView StrView::chop_left(usize count) noexcept
     {
-        ASSERT_TRUE(size >= count);
+        if (count > size) { ASSERT_TRUE(size >= count); count = size; }        
         StrView chopped{data, count, false, (bool)is_wide};
         data += count;
         size -= count;
@@ -2446,7 +2500,7 @@ namespace Sl
 
     StrView StrView::chop_right(usize count) noexcept
     {
-        ASSERT_TRUE(size >= count);
+        if (count > size) { ASSERT_TRUE(size >= count); count = size; }        
         StrView chopped{data + (size - count), count, (bool)is_null_terminated, (bool)is_wide};
         if (count > 0) {
             is_null_terminated = false;
@@ -2462,8 +2516,7 @@ namespace Sl
         usize pos = find_first(delim);
         if (pos == INVALID_INDEX) {
             StrView copy = *this;
-            this->data = nullptr;
-            this->size = 0;
+            memory_zero(this, sizeof(*this));
             return copy;
         }
 
@@ -2521,14 +2574,15 @@ namespace Sl
         return false;
     }
 
-    u64 StrView::hash(usize seed, const StrView& key, Hasher_fn callback)
+    u64 StrView::hash(u64 seed, const StrView& key, Hasher_fn callback)
     {
         ASSERT(callback, "Hasher function could not be null");
         return callback(seed, key.data, key.size);
     }
 
-    u64 hasher_fn_default(usize seed, const void* key, usize key_len)
+    u64 hasher_fn_default(u64 seed, const void* key, usize key_len)
     {
+        ASSERT_DEBUG(key != nullptr);
         const u64 prime = 1099511628211ull;
         u64 hash = 14695981039346656037ull;
         auto* bytes = (const u8*)key;
