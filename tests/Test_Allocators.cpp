@@ -92,6 +92,7 @@ TEST(test_linear_nested_snapshots) {
     auto snap1 = a.snapshot();
     void* p1 = a.allocate(32);
     auto snap2 = a.snapshot();
+    (void)snap2;
     a.allocate(32);
     a.rewind(snap1);
     void* p3 = a.allocate(32);

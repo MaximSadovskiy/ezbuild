@@ -268,9 +268,53 @@ namespace Sl
             return data;
         }
 
-        // Arrays own their storage, so copying them would produce a double free.
-        Array(const Array&) = delete;
-        Array& operator=(const Array&) = delete;
+        // Arrays own their storage; copying performs a deep copy.
+        Array(const Array& other) noexcept : Array(other._allocator, other.grow_rate)
+        {
+            if (other._count == 0 || other._data == nullptr) return;
+
+            reserve(other._count);
+            ASSERT(_capacity >= other._count, "Array copy allocation failed");
+            if (_capacity < other._count) return;
+
+            for (usize i = 0; i < other._count; ++i) {
+                ::new (_data + i) T(other._data[i]);
+                ++_count;
+            }
+        }
+
+        Array& operator=(const Array& other) noexcept
+        {
+            if ((void*) this == (void*) &other) return *this;
+
+            if (_allocator != nullptr && _allocator == other._allocator && _capacity >= other._count) {
+                clear();
+                grow_rate = other.grow_rate;
+                if (other._count == 0 || other._data == nullptr) return *this;
+
+                for (usize i = 0; i < other._count; ++i) {
+                    ::new (_data + i) T(other._data[i]);
+                    ++_count;
+                }
+                return *this;
+            }
+
+            cleanup();
+            _allocator = other._allocator;
+            grow_rate = other.grow_rate;
+
+            if (other._count == 0 || other._data == nullptr) return *this;
+
+            reserve(other._count);
+            ASSERT(_capacity >= other._count, "Array copy assignment allocation failed");
+            if (_capacity < other._count) return *this;
+
+            for (usize i = 0; i < other._count; ++i) {
+                ::new (_data + i) T(other._data[i]);
+                ++_count;
+            }
+            return *this;
+        }
 
         Array(Array&& other) noexcept
         {
@@ -510,7 +554,10 @@ namespace Sl
                 new_data = (T*)_allocator->allocate(new_capacity * stride, (u16)alignof(T));
             else
                 new_data = (T*)SL_ARRAY_REALLOC(nullptr, new_capacity * stride);
-            ASSERT(new_data != nullptr, "Array::grow allocation failed");
+            if (new_data == nullptr) {
+                ASSERT(new_data != nullptr, "Array::grow allocation failed");
+                return;
+            }
 
             for (usize i = 0; i < _count; ++i) {
                 ::new (new_data + i) T(std::move(_data[i]));
@@ -1043,6 +1090,65 @@ namespace Sl
             _table.set_count(new_capacity);
         }
 
+        HashMap(const HashMap& other) noexcept
+            : _table(other._table),
+              _count(0),
+              _hasher(other._hasher),
+              _seed(other._seed),
+              _max_load(other._max_load),
+              _grow_factor(other._grow_factor)
+        {
+            if (_table.capacity() >= other._table.count()) {
+                _table.set_count(other._table.count());
+                _count = other._count;
+            }
+        }
+
+        HashMap(HashMap&& other) noexcept
+            : _table(std::move(other._table)),
+              _count(other._count),
+              _hasher(other._hasher),
+              _seed(other._seed),
+              _max_load(other._max_load),
+              _grow_factor(other._grow_factor)
+        {
+            other._count = 0;
+        }
+
+        HashMap& operator=(const HashMap& other) noexcept
+        {
+            if ((void*) this == (void*) &other) return *this;
+
+            cleanup();
+            _table = other._table;
+            if (_table.capacity() >= other._table.count()) {
+                _table.set_count(other._table.count());
+                _count = other._count;
+            } else {
+                _count = 0;
+            }
+            _hasher = other._hasher;
+            _seed = other._seed;
+            _max_load = other._max_load;
+            _grow_factor = other._grow_factor;
+            return *this;
+        }
+
+        HashMap& operator=(HashMap&& other) noexcept
+        {
+            if ((void*) this == (void*) &other) return *this;
+
+            cleanup();
+            _table = std::move(other._table);
+            _count = other._count;
+            other._count = 0;
+            _hasher = other._hasher;
+            _seed = other._seed;
+            _max_load = other._max_load;
+            _grow_factor = other._grow_factor;
+            return *this;
+        }
+
         // Note: HashMap intentionally has no destructor; call cleanup() manually.
         bool is_empty() const noexcept { return _count == 0; }
 
@@ -1207,8 +1313,8 @@ namespace Sl
 
         void cleanup() noexcept
         {
-            clear();
-            _table.set_count(0);
+            _count = 0;
+            _table.set_count(_table.capacity());
             _table.cleanup();
         }
     private:
@@ -2133,14 +2239,19 @@ namespace Sl
     }
     StrBuilder& StrBuilder::copy_from(const StrBuilder& other) noexcept
     {
+        if (this == &other) return *this;
+
         resize(other._capacity);
         if (other._count == 0) { Array::clear(); return *this; }
+
         ASSERT(_capacity >= other._count, "StrBuilder::copy_from allocation failed");
         if (_capacity < other._count) return *this;
 
+        const usize count = other._count;
+        const void* src = other._data;
         Array::clear();
-        memory_copy((void*)_data, _capacity, (const void*)other._data, other._count);
-        _count = other._count;
+        memory_copy((void*)_data, _capacity, src, count);
+        _count = count;
         return *this;
     }
     bool StrBuilder::operator==(const StrBuilder& other) noexcept
@@ -2189,6 +2300,7 @@ namespace Sl
 
     ptrdiff_t memory_compare(const void* ptr1, usize ptr1_size, const void* ptr2, usize ptr2_size) noexcept
     {
+        if (ptr1_size == 0 && ptr2_size == 0) return 0;
         if (ptr1 == nullptr && ptr2 == nullptr) return 0;
         if (ptr1 == nullptr) return -1;
         if (ptr2 == nullptr) return 1;

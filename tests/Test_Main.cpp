@@ -10,6 +10,7 @@ void register_allocator_tests(TestRunner&);
 void register_strview_tests(TestRunner&);
 void register_hashmap_tests(TestRunner&);
 void register_stringbuilder_tests(TestRunner&);
+void register_sl_tests(TestRunner&);
 
 int main()
 {
@@ -19,6 +20,7 @@ int main()
     register_strview_tests(runner);
     register_hashmap_tests(runner);
     register_stringbuilder_tests(runner);
+    register_sl_tests(runner);
 
     auto total = runner.passed + runner.failed;
     fprintf(stdout, "\nResults: %lld/%lld passed", runner.passed, total);
