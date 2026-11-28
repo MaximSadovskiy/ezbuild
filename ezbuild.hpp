@@ -2012,91 +2012,102 @@ namespace Sl
         }
         close_file(depency);
         auto view = buffer.to_string_view();
-        StrView start_dep_str = "";
-        char end_dep_str;
         if (compiler == FlagsCompiler::MSVC) {
-            start_dep_str = ":  ";
-            end_dep_str = '\n';
-            do {
-                auto start_dep = view.find_first(start_dep_str);
-                if (start_dep == StrView::INVALID_INDEX)
-                    break;
-                view.chop_left(start_dep + start_dep_str.size);
-                auto end_dep = view.find_first(end_dep_str);
-                if (end_dep == StrView::INVALID_INDEX)
-                    break;
-                auto depency_view = view.chop_left(end_dep);
-                depency_view.trim();
-                StrBuilder fixed_path_depency = {get_global_allocator()};
-                do {
-                    auto index = depency_view.find_first("\\./");
-                    if (index == StrView::INVALID_INDEX) {
-                        if (fixed_path_depency.count() > 0)
-                            fixed_path_depency.append(depency_view);
-                        break;
-                    }
-                    fixed_path_depency.append(depency_view.chop_left(index));
-                    fixed_path_depency.append('/');
-                    depency_view.chop_left(3);
-                } while(depency_view.size > 0);
-                if (fixed_path_depency.count() > 0) {
-                    fixed_path_depency.append_null(false);
-                    depency_view = fixed_path_depency.to_string_view(false);
+            StrView rest = view;
+            StrView including_marker = "including file:";
+            StrView note_marker = "Note:";
+            StrBuilder depencies_buffer(get_global_allocator());
+            depencies_buffer.reserve(view.size + 1);
+
+            while (rest.size > 0) {
+                auto line_end = rest.find_first('\n');
+                StrView line = rest;
+                if (line_end != StrView::INVALID_INDEX) {
+                    line.size = line_end;
+                    rest.chop_left(line_end + 1);
+                } else {
+                    rest.size = 0;
                 }
-                depency_view.trim_right_char('\n');
-                depency_view.trim_right_char('\r');
-                depencies_out.push(depency_view);
-            } while(view.size > 0);
+
+                line.trim_left();
+                line.trim_right_char('\r');
+
+                auto depency_view = line;
+                auto including = line.find_first(including_marker);
+                if (including != StrView::INVALID_INDEX) {
+                    depency_view.chop_left(including + including_marker.size);
+                } else if (line.starts_with(note_marker)) {
+                    depency_view.chop_left(note_marker.size);
+                } else {
+                    continue;
+                }
+
+                depency_view.trim_left();
+                depency_view.trim_right();
+                if (depency_view.size == 0) continue;
+
+                usize dep_start = depencies_buffer.count();
+                depencies_buffer.append(depency_view);
+                depencies_buffer.append_null(true);
+                depencies_out.push(StrView(depencies_buffer.data() + dep_start, depency_view.size, true, false));
+            }
+            return depencies_buffer.count() > 0 || view.size > 0;
         } else {
-            start_dep_str = ": ";
-            end_dep_str = ' ';
-            auto start_dep = view.find_first(start_dep_str);
+            auto start_dep = view.find_first(": ");
             if (start_dep == StrView::INVALID_INDEX)
                 return false;
-            view.chop_left(start_dep + start_dep_str.size);
-            auto temp_view = view;
-            auto temp_size = 0;
+            view.chop_left(start_dep + 2);
+
+            StrBuilder depencies_buffer(get_global_allocator());
+            depencies_buffer.reserve(view.size + 1);
+
             bool skip_first = true;
-            do {
-                auto end_dep = temp_view.find_first(end_dep_str);
-                if (end_dep == StrView::INVALID_INDEX) {
-                    view.trim();
-                    view.trim_left_char('\\');
-                    view.trim_left_char('\n');
-                    view.trim_left_char('\r');
-                    view.trim_right_char('\n');
-                    view.trim_right_char('\r');
-                    view.trim_right_char('\\');
-                    if (view.size > 0) depencies_out.push(view);
+            usize i = 0;
+            auto is_whitespace = [](char c) noexcept { return c == ' ' || c == '\t' || c == '\n' || c == '\r'; };
+
+            while (i < view.size) {
+                while (i < view.size && is_whitespace(view.data[i]))
+                    ++i;
+                if (i >= view.size)
                     break;
+
+                usize token_start = depencies_buffer.count();
+                while (i < view.size) {
+                    char c = view.data[i];
+                    if (is_whitespace(c))
+                        break;
+
+                    if (c == '\\') {
+                        if (i + 1 < view.size) {
+                            char next = view.data[i + 1];
+                            if (next == ' ' || next == '\t' || next == '\\') {
+                                depencies_buffer.append(next);
+                                i += 2;
+                                continue;
+                            }
+                            if (next == '\n' || next == '\r') {
+                                i += 2;
+                                if (next == '\r' && i < view.size && view.data[i] == '\n')
+                                    ++i;
+                                break;
+                            }
+                        }
+                    }
+
+                    depencies_buffer.append(c);
+                    ++i;
                 }
-                if (end_dep == 0) {
-                    temp_view.chop_left(1);
-                    view.chop_left(1);
-                    continue;
+
+                usize token_size = depencies_buffer.count() - token_start;
+                if (token_size > 0) {
+                    if (skip_first) {
+                        skip_first = false;
+                    } else {
+                        depencies_buffer.append_null(true);
+                        depencies_out.push(StrView(depencies_buffer.data() + token_start, token_size, true, false));
+                    }
                 }
-                if (temp_view.data[end_dep - 1] == '\\') {
-                    temp_size += end_dep + 1;
-                    temp_view.chop_left(end_dep + 1);
-                    continue;
-                }
-                auto dep_view = view.chop_left(temp_size + end_dep);
-                view.chop_left(1); // skip ' '
-                dep_view.trim_left_char('\\');
-                dep_view.trim_left_char('\n');
-                dep_view.trim_left_char('\r');
-                dep_view.trim_right_char('\n');
-                dep_view.trim_right_char('\r');
-                dep_view.trim_right_char('\\');
-                dep_view.trim();
-                temp_view = view;
-                temp_size = 0;
-                if (skip_first) {
-                    skip_first = false;
-                } else {
-                    if (dep_view.size > 0) depencies_out.push(dep_view);
-                }
-            } while (temp_view.size > 0);
+            }
         }
         return true;
     }
