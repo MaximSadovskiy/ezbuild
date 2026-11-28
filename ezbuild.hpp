@@ -639,6 +639,9 @@ namespace Sl
     }
     bool write_to_file(FileHandle file_handle, const char* data, usize size)
     {
+        if (file_handle == INVALID_FILE_HANDLE) return false;
+        if (size == 0) return true;
+
         usize total_written = 0;
         usize write_size = 0;
     #ifdef _WIN32
@@ -778,6 +781,8 @@ namespace Sl
     }
     bool delete_file(StrView file)
     {
+        if (file.size == 0 || !file.data) return false;
+
         StrBuilder buffer(get_global_allocator());
         bool is_wide = file.is_wide;
         const char* file_path = normalize_path(buffer, file, is_wide);
@@ -983,6 +988,8 @@ namespace Sl
     }
     bool read_folder(StrView folder_path, Array<FileEntry>& files_out)
     {
+        if (folder_path.size == 0 || !folder_path.data) return false;
+
         StrBuilder folder_path_terminated(get_global_allocator());
         StrBuilder temp_path(get_global_allocator());
         bool is_wide = folder_path.is_wide;
@@ -1137,6 +1144,7 @@ namespace Sl
         opt.print_command = false;
         if (!cmd.execute(opt).wait()) {
             close_file(output);
+            delete_file(flag_path);
             return false;
         }
         close_file(output);
@@ -1832,7 +1840,8 @@ namespace Sl
         StrBuilder source_output(get_global_allocator());
         source_output.append(file);
         source_output.append(".obj");
-        source_files_output.push(source_output.to_string_view());
+        source_output.append_null(false);
+        source_files_output.push(source_output.to_string_view(true));
     }
 
     void Cmd::add_source_files(const StrView* files, usize count)
@@ -1885,8 +1894,12 @@ namespace Sl
     void Cmd::append_defines()
     {
         check_start_build();
+        const auto compiler = get_effective_compiler();
         for (auto& define : defines) {
-            append("-D");
+            if (compiler == FlagsCompiler::MSVC)
+                append("/D", 2);
+            else
+                append("-D", 2);
             append(define.data, define.size);
             append(' ');
         }
@@ -1927,6 +1940,7 @@ namespace Sl
     {
         folder.trim_right_char('/');
         folder.trim_right_char('\\');
+        if (folder.size == 0) folder = {".build", 6, true, false};
         _output_folder = folder;
     }
 
@@ -2175,7 +2189,15 @@ namespace Sl
     void Cmd::build_tree_of_folders(StrView file)
     {
         LocalArray<StrView> folders(get_global_allocator());
-        file.split_by_char(folders, '/');
+        usize start = 0;
+        for (usize i = 0; i <= file.size; ++i) {
+            if (i == file.size || file.data[i] == '/' || file.data[i] == 0x5C) {
+                if (i > start)
+                    folders.push(StrView{file.data + start, i - start});
+                start = i + 1;
+            }
+        }
+
         StrBuilder tree(get_global_allocator());
         tree.append(this->_output_folder);
         auto folders_count = folders.count();
