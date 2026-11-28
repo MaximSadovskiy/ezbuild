@@ -499,7 +499,7 @@ namespace Sl
         }
 
         #ifdef _WIN32
-            if (force_wide || (!path.is_wide && path.contains_non_ascii_char())) {
+            if (!path.is_wide && (force_wide || path.contains_non_ascii_char())) {
                 is_wide = true;
                 return utf8_to_utf16_windows(terminated_path).data;
             }
@@ -528,6 +528,8 @@ namespace Sl
 
     bool is_file_exists(StrView file)
     {
+        if (file.size == 0 || !file.data) return false;
+
         ScopedLogger mute(logger_muted);
         FileHandle file_handle = INVALID_FILE_HANDLE;
 
@@ -828,7 +830,6 @@ namespace Sl
     bool open_file(StrView file, FileHandle& handle_out, FlagsFile flags)
     {
         if (file.size == 0) return false;
-        StrBuilder null_terminated_file(get_global_allocator());
 
         StrBuilder builder(get_global_allocator());
         bool is_wide = file.is_wide;
@@ -1514,6 +1515,8 @@ namespace Sl
 
     void Cmd::trim()
     {
+        if (_count == 0) return;
+
         auto view = to_string_view();
         _count -= view.trim_right();
         auto left_spaces = view.trim_left();
@@ -1730,6 +1733,7 @@ namespace Sl
             exit(EXIT_FAILURE);
         }
         _build_started = true;
+        reserve(1024);
         this->incremental_build = opt.incremental_build;
         _custom_compiler = custom_compiler;
         const auto compiler = get_effective_compiler();
@@ -1829,14 +1833,9 @@ namespace Sl
     void Cmd::add_source_file(StrView file)
     {
         source_files.push(file);
-        while (file.size > 0) {
-            if (file.data[file.size - 1] == '.') {
-                file.chop_right(1);
-                break;
-            }
-            file.chop_right(1);
-        }
-        ASSERT_TRUE(file.size > 0);
+        const usize dot_index = file.find_last('.');
+        ASSERT_TRUE(dot_index != StrView::INVALID_INDEX && dot_index > 0);
+        file.size = dot_index;
         StrBuilder source_output(get_global_allocator());
         source_output.append(file);
         source_output.append(".obj");
@@ -2102,6 +2101,33 @@ namespace Sl
         return true;
     }
 
+    static bool get_file_time_from_path(StrView file, FileTimeUnit& time_out)
+    {
+        if (file.size == 0 || !file.data) return false;
+
+        StrBuilder builder(get_global_allocator());
+        bool is_wide = file.is_wide;
+        const char* file_path = normalize_path(builder, file, is_wide);
+
+    #if defined(_WIN32)
+        WIN32_FILE_ATTRIBUTE_DATA data = {};
+        if (is_wide) {
+            if (!GetFileAttributesExW(EZBUILD_WIDEN(file_path), GetFileExInfoStandard, &data))
+                return false;
+        } else {
+            if (!GetFileAttributesExA(file_path, GetFileExInfoStandard, &data))
+                return false;
+        }
+        time_out = data.ftLastWriteTime;
+        return true;
+    #else
+        struct stat st;
+        if (stat(file_path, &st) != 0) return false;
+        time_out = (FileTimeUnit)st.st_mtime;
+        return true;
+    #endif // !_WIN32
+    }
+
     static bool compare_file_time_with_provided(StrView file, FileTimeUnit provided, s32& result_out, HashMap<StrView, FileTimeUnit, StrView::hash>* cache = nullptr)
     {
         if (cache) {
@@ -2110,15 +2136,10 @@ namespace Sl
                 return true;
             }
         }
-        FileHandle file_handle;
-        if (!open_file(file, file_handle)) return false;
-        FileTime file_time;
-        if (!get_file_time(file_handle, file_time)) {
-            close_file(file_handle);
-            return false;
-        }
-        FileTimeUnit src_time = file_time.last_write_time;
-        close_file(file_handle);
+
+        FileTimeUnit src_time = {};
+        if (!get_file_time_from_path(file, src_time)) return false;
+
         result_out = compare_file_time(provided, src_time);
         if (cache) cache->insert(file, src_time);
         return true;
@@ -2130,16 +2151,10 @@ namespace Sl
         ASSERT(src_file.data != nullptr && src_file.size > 0, "Provide correct source file path");
 
         ScopedLogger _(logger_muted);
-        FileHandle obj_handle = INVALID_FILE_HANDLE;
-        if (!open_file(obj, obj_handle)) return Result::SL_ERROR;
 
-        FileTime file_time = {};
-        if (!get_file_time(obj_handle, file_time)) {
-            close_file(obj_handle);
+        FileTimeUnit obj_time = {};
+        if (!get_file_time_from_path(obj, obj_time))
             return Result::SL_ERROR;
-        }
-        FileTimeUnit obj_time = file_time.last_write_time;
-        close_file(obj_handle);
 
         s32 compare;
         if (!compare_file_time_with_provided(src_file, obj_time, compare))

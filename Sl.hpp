@@ -2056,6 +2056,7 @@ namespace Sl
             // no need to quote
             append(command.data, command.size);
         } else {
+            reserve(_count + command.size + 2);
             usize backslashes = 0;
             append("\"", 1);
             for (usize i = 0; i < command.size; ++i) {
@@ -2117,7 +2118,8 @@ namespace Sl
 
         if (needed > 0) {
             const usize size = (usize)needed;
-            char stack_buf[512];
+            reserve(_count + size);
+            char stack_buf[1024];
             char* buf = stack_buf;
             char* heap_buf = nullptr;
 
@@ -2338,11 +2340,7 @@ namespace Sl
 
     usize memory_strlen(const char* ptr) noexcept
     {
-        if (ptr == nullptr) return 0;
-
-        usize len = 0;
-        while (ptr[len] != '\0') { len +=1; }
-        return len;
+        return ptr ? strlen(ptr) : 0;
     }
 
     usize memory_wstrlen(const wchar_t* ptr_) noexcept
@@ -2571,10 +2569,12 @@ namespace Sl
 
     usize StrView::find_first(char ch) const noexcept
     {
-        for (usize i = 0; i < size; ++i) {
-            if (data[i] == ch) return i;
-        }
-        return INVALID_INDEX;
+        if (data == nullptr || size == 0) return INVALID_INDEX;
+
+        const void* found = memchr(data, static_cast<int>(static_cast<unsigned char>(ch)), size);
+        if (found == nullptr) return INVALID_INDEX;
+
+        return static_cast<usize>(static_cast<const char*>(found) - data);
     }
 
     usize StrView::find_first_until(char ch, char until) const noexcept
@@ -2588,12 +2588,14 @@ namespace Sl
 
     usize StrView::find_last(char ch) const noexcept
     {
-        usize index = INVALID_INDEX;
-        for (usize i = 0; i < size; ++i) {
-            if (data[i] == ch)
-                index = i;
+        if (data == nullptr || size == 0) return INVALID_INDEX;
+
+        for (usize i = size; i > 0; --i) {
+            if (data[i - 1] == ch)
+                return i - 1;
         }
-        return index;
+
+        return INVALID_INDEX;
     }
 
     usize StrView::find_last_until(char ch, char until) const noexcept
@@ -2626,49 +2628,41 @@ namespace Sl
     }
 
 
-    usize StrView::find_first(StrView word) const noexcept
+    static usize sv_find_first_match(StrView self, StrView word) noexcept
     {
-        if (word.size == 0 || word.size > this->size)
-            return INVALID_INDEX;
+        if (word.size == 0 || word.size > self.size)
+            return StrView::INVALID_INDEX;
+        if (self.data == nullptr || word.data == nullptr)
+            return StrView::INVALID_INDEX;
 
-        const usize limit = this->size - word.size + 1;
+        const usize limit = self.size - word.size + 1;
+        const unsigned char first = static_cast<unsigned char>(word.data[0]);
 
-        for (usize i = 0; i < limit; ++i) {
-            bool match = true;
-            for (usize j = 0; j < word.size; ++j) {
-                if (this->data[i + j] != word.data[j]) {
-                    match = false;
-                    break;
-                }
-            }
-            if (match) {
-                return i;
-            }
+        for (usize i = 0; i < limit;) {
+            const void* found = memchr(self.data + i, static_cast<int>(first), limit - i);
+            if (found == nullptr)
+                return StrView::INVALID_INDEX;
+
+            const usize pos = static_cast<usize>(static_cast<const char*>(found) - self.data);
+            if (word.size == 1 || memcmp(static_cast<const char*>(found) + 1, word.data + 1, word.size - 1) == 0)
+                return pos;
+
+            i = pos + 1;
         }
 
-        return INVALID_INDEX;
+        return StrView::INVALID_INDEX;
+    }
+
+    usize StrView::find_first(StrView word) const noexcept
+    {
+        return sv_find_first_match(*this, word);
     }
 
     usize StrView::find_last(StrView word) const noexcept
     {
-        if (word.size == 0 || word.size > this->size)
-            return INVALID_INDEX;
-
-
         usize latest_match = INVALID_INDEX;
-        const usize limit = this->size - word.size + 1;
-
-        for (usize i = 0; i < limit; ++i) {
-            bool match = true;
-            for (usize j = 0; j < word.size; ++j) {
-                if (this->data[i + j] != word.data[j]) {
-                    match = false;
-                    break;
-                }
-            }
-            if (match) {
-                latest_match = i;
-            }
+        for (usize pos = sv_find_first_match(*this, word); pos != INVALID_INDEX; pos = sv_find_first_match({data + pos + 1, size - pos - 1}, word)) {
+            latest_match = pos;
         }
 
         return latest_match;
@@ -2676,6 +2670,9 @@ namespace Sl
 
     usize StrView::find_first_of_chars(StrView chars) const noexcept
     {
+        if (chars.data == nullptr || data == nullptr)
+            return INVALID_INDEX;
+
         for (usize i = 0; i < size; ++i) {
             for (usize j = 0; j < chars.size; ++j) {
                 if (data[i] == chars.data[j]) {
@@ -2688,15 +2685,20 @@ namespace Sl
 
     usize StrView::find_last_of_chars(StrView chars) const noexcept
     {
-        usize index = INVALID_INDEX;
-        for (usize i = 0; i < size; ++i) {
+        if (chars.data == nullptr || data == nullptr)
+            return INVALID_INDEX;
+
+        if (chars.size == 1)
+            return find_last(chars.data[0]);
+
+        for (usize i = size; i > 0; --i) {
             for (usize j = 0; j < chars.size; ++j) {
-                if (data[i] == chars.data[j]) {
-                    index = i;
+                if (data[i - 1] == chars.data[j]) {
+                    return i - 1;
                 }
             }
         }
-        return index;
+        return INVALID_INDEX;
     }
 
     bool StrView::starts_with(StrView prefix) const noexcept
@@ -2774,7 +2776,8 @@ namespace Sl
 
     bool StrView::equals(StrView sv) const noexcept
     {
-        return compare(sv) == 0;
+        if (size != sv.size) return false;
+        return memory_equals(data, size, sv.data, sv.size);
     }
 
     usize StrView::at(usize index) const noexcept
@@ -2869,6 +2872,8 @@ namespace Sl
 
     bool StrView::contains_non_ascii_char() const noexcept
     {
+        if (data == nullptr || size == 0) return false;
+
         for (usize i = 0; i < size; ++i) {
             if (static_cast<u8>(data[i]) > 0x7F)
                 return true;
