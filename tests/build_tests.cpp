@@ -29,6 +29,7 @@ int main(int argc, char** argv)
     cmd.add_source_file("Test_StringView.cpp");
     cmd.add_source_file("Test_StringBuilder.cpp");
     cmd.add_source_file("Test_Sl.cpp");
+    cmd.add_source_file("Test_Ezbuild.cpp");
 
     bool run = true;
     if (!cmd.end_build(run, force_rebuilt))

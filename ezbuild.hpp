@@ -179,6 +179,7 @@ namespace Sl
     // Returns all supported flags for current compiler
     bool get_supported_flags(Array<StrView>& flags_out);
     bool create_folder(StrView folder, bool return_error_if_folder_exist = false);
+    bool create_folders(StrView folder, bool return_error_if_any_folder_exist = false);
     bool delete_folder(StrView folder);
     bool is_file_exists(StrView file);
     bool create_file(StrView file, FileHandle& handle_out, bool return_error_if_file_exist = false, FlagsFile flags = FlagsFile::FILE_OPEN_WRITE);
@@ -908,7 +909,7 @@ namespace Sl
             else
                 attributes = GetFileAttributesA(folder_path);
             if (attributes != INVALID_FILE_ATTRIBUTES && attributes & FILE_ATTRIBUTE_DIRECTORY)
-                return false;
+                return true;
         }
         SECURITY_ATTRIBUTES sa; memory_zero(&sa, sizeof(SECURITY_ATTRIBUTES));
         sa.nLength = sizeof(SECURITY_ATTRIBUTES);
@@ -925,7 +926,7 @@ namespace Sl
         if (!return_error_if_folder_exist) {
             struct stat st;
             if (stat(folder_path, &st) == 0 && S_ISDIR(st.st_mode))
-                return false;
+                return true;
         }
         mode_t mode = 0755;
         result = mkdir(folder_path, mode) == 0;
@@ -933,6 +934,28 @@ namespace Sl
 
         if (!result) report_error("Could not create folder \"%s\"", error_string(folder_path, is_wide));
         return result;
+    }
+
+    bool create_folders(StrView folder, bool return_error_if_any_folder_exist)
+    {
+        folder.trim_right_char('/');
+        folder.trim_right_char('\\');
+        if (folder.size == 0) return true;
+
+        usize separator = folder.find_last('/');
+        usize backslash = folder.find_last('\\');
+        if (backslash != StrView::INVALID_INDEX && (separator == StrView::INVALID_INDEX || backslash > separator))
+            separator = backslash;
+
+        if (separator != StrView::INVALID_INDEX && separator > 0) {
+            StrView parent = folder;
+            parent.size = separator;
+            parent.is_null_terminated = false;
+            if (!create_folders(parent, return_error_if_any_folder_exist))
+                return false;
+        }
+
+        return create_folder(folder, return_error_if_any_folder_exist);
     }
     bool delete_folder(StrView folder)
     {
@@ -1902,6 +1925,8 @@ namespace Sl
 
     void Cmd::output_folder(StrView folder)
     {
+        folder.trim_right_char('/');
+        folder.trim_right_char('\\');
         _output_folder = folder;
     }
 
@@ -2160,7 +2185,7 @@ namespace Sl
             tree.append('/');
             tree.append(folder);
             tree.append_null(false);
-            create_folder(tree.to_string_view(true));
+            create_folders(tree.to_string_view(true));
         }
     }
 
@@ -2181,7 +2206,8 @@ namespace Sl
 
         if (incremental_build) {
             ASSERT_TRUE(source_files.count() == source_files_output.count());
-            create_folder(this->_output_folder);
+            if (!create_folders(this->_output_folder))
+                return false;
             append_custom_flags();
             append_defines();
             { // Check if executable file exist
