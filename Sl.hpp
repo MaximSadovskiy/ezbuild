@@ -1540,10 +1540,8 @@ namespace Sl
     template<typename F>
     class Defer__ {
         F f;
-        Defer__(const Defer__&) = delete;
-        Defer__& operator=(const Defer__&) = delete;
     public:
-        ~Defer__() noexcept { f(); }
+        ~Defer__() { f(); }
         explicit Defer__(F func) : f(func) {}
     };
 
