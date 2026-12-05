@@ -2357,6 +2357,72 @@ TEST(test_sl_hashmap_copy_assignment_tracked_balances_live) {
     return true;
 }
 
+namespace {
+    LogLevel _captured_levels[8] = {};
+    usize _captured_count = 0;
+
+    void logger_capture_levels(LogLevel level, const char* const format, va_list args)
+    {
+        UNUSED(format);
+        UNUSED(args);
+        if (_captured_count < 8) _captured_levels[_captured_count++] = level;
+    }
+
+    void capture_levels_reset()
+    {
+        _captured_count = 0;
+        memory_zero(_captured_levels, sizeof(_captured_levels));
+    }
+}
+
+TEST(test_sl_log_min_level) {
+    ScopedLogger capture(logger_capture_levels);
+    TEST_ASSERT(log_get_min_level() == LOG_EMPTY);
+
+    capture_levels_reset();
+    log_trace("t"); log_info("i"); log_warning("w"); log_error("e");
+    TEST_ASSERT(_captured_count == 4);
+
+    capture_levels_reset();
+    {
+        ScopedLogMinLevel only_warnings(LOG_WARNING);
+        log_trace("t"); log_info("i"); log_warning("w"); log_error("e"); log("empty");
+        TEST_ASSERT(_captured_count == 2);
+        TEST_ASSERT(_captured_levels[0] == LOG_WARNING);
+        TEST_ASSERT(_captured_levels[1] == LOG_ERROR);
+        TEST_ASSERT(log_level_enabled(LOG_ERROR));
+        TEST_ASSERT(!log_level_enabled(LOG_INFO));
+
+        {
+            ScopedLogMinLevel only_errors(LOG_ERROR); // nested scope must not corrupt the outer one
+            log_warning("w"); log_error("e");
+            TEST_ASSERT(_captured_count == 3);
+            TEST_ASSERT(_captured_levels[2] == LOG_ERROR);
+        }
+
+        log_warning("w");
+        TEST_ASSERT(_captured_count == 4);
+        TEST_ASSERT(_captured_levels[3] == LOG_WARNING);
+    }
+
+    capture_levels_reset();
+    log_info("i"); // destructor of ScopedLogMinLevel restored the level
+    TEST_ASSERT(_captured_count == 1);
+    TEST_ASSERT(log_get_min_level() == LOG_EMPTY);
+
+    capture_levels_reset();
+    {
+        ScopedLogMinLevel silence(LOG_DISABLE);
+        log_trace("t"); log_info("i"); log_warning("w"); log_error("e"); log("empty");
+        TEST_ASSERT(_captured_count == 0);
+    }
+
+    capture_levels_reset();
+    log_trace("t");
+    TEST_ASSERT(_captured_count == 1);
+    return true;
+}
+
 void register_sl_tests(TestRunner& runner)
 {
     runner.run_all(_tests);

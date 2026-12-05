@@ -845,6 +845,99 @@ TEST(test_ezbuild_get_compiler_from_name) {
     return true;
 }
 
+TEST(test_ezbuild_is_command_in_path) {
+    ScopedLogger mute(logger_muted);
+
+    TEST_ASSERT(!is_command_in_path(StrView("")));
+    TEST_ASSERT(!is_command_in_path(StrView("ezbuild_missing_command_123")));
+    TEST_ASSERT(!is_command_in_path(StrView("ezbuild_missing_folder/ezbuild_missing_command_123")));
+
+    // Commands which exist on every supported OS
+#if defined(_WIN32)
+    TEST_ASSERT(is_command_in_path(StrView("cmd")));
+    TEST_ASSERT(is_command_in_path(StrView("cmd.exe")));
+#else
+    TEST_ASSERT(is_command_in_path(StrView("sh")));
+    TEST_ASSERT(is_command_in_path(StrView("/bin/sh")));
+#endif
+
+    return true;
+}
+
+TEST(test_ezbuild_cmd_check_compiler_available) {
+    {
+        Cmd missing_path_cmd = {};
+        missing_path_cmd.start_build(ExecutableOptions{}, StrView("ezbuild_missing_folder/ezbuild_missing_compiler.exe"));
+        {
+            ScopedLogger mute(logger_muted);
+            TEST_ASSERT(!missing_path_cmd.check_compiler_available());
+        }
+        missing_path_cmd.clear();
+    }
+
+    {
+        Cmd missing_cmd = {};
+        missing_cmd.start_build(ExecutableOptions{}, StrView("ezbuild_missing_compiler.exe"));
+        {
+            ScopedLogger mute(logger_muted);
+            TEST_ASSERT(!missing_cmd.check_compiler_available());
+        }
+    }
+
+    {
+        // Existing system command is used as "compiler", so this test does not depend on a compiler being installed
+#if defined(_WIN32)
+        StrView existing_command = StrView("cmd.exe");
+#else
+        StrView existing_command = StrView("sh");
+#endif
+        Cmd existing_cmd = {};
+        existing_cmd.start_build(ExecutableOptions{}, existing_command);
+        TEST_ASSERT(existing_cmd.check_compiler_available());
+    }
+
+    return true;
+}
+
+TEST(test_ezbuild_cmd_effective_compiler_name) {
+    Cmd custom_cmd = {};
+    custom_cmd.start_build(ExecutableOptions{}, StrView("custom_compiler.exe"));
+    TEST_ASSERT(custom_cmd.get_effective_compiler_name().equals(StrView("custom_compiler.exe")));
+
+    Cmd default_cmd = {};
+    default_cmd.start_build(ExecutableOptions{});
+    TEST_ASSERT(default_cmd.get_effective_compiler_name().equals(StrView(get_compiler_name(get_compiler(), true))));
+
+    Cmd c_cmd = {};
+    c_cmd.start_build(ExecutableOptions {.is_cpp = false});
+    TEST_ASSERT(c_cmd.get_effective_compiler_name().equals(StrView(get_compiler_name(get_compiler(), false))));
+    return true;
+}
+
+TEST(test_ezbuild_cmd_end_build_missing_compiler_fails) {
+    TestFolderRootGuard guard("test_end_build_missing_compiler");
+    TEST_ASSERT(create_folder(StrView("test_end_build_missing_compiler")));
+    TEST_ASSERT(write_to_file(StrView("test_end_build_missing_compiler/src.cpp"), "int main(){return 0;}", 20));
+
+    Cmd cmd = {};
+    cmd.start_build(ExecutableOptions{}, StrView("ezbuild_missing_compiler.exe"));
+    cmd.output_folder(StrView("test_end_build_missing_compiler/build"));
+    cmd.add_source_file(StrView("test_end_build_missing_compiler/src.cpp"));
+
+    {
+        ScopedLogger mute(logger_muted);
+        TEST_ASSERT(!cmd.end_build(false, true));
+    }
+
+    // Dependency file must not be created when the compiler is not available
+    {
+        ScopedLogger mute(logger_muted);
+        TEST_ASSERT(!is_file_exists(StrView("test_end_build_missing_compiler/build/src.d")));
+        TEST_ASSERT(!is_file_exists(StrView("test_end_build_missing_compiler/build/src_cl.d")));
+    }
+    return true;
+}
+
 TEST(test_ezbuild_cmd_clear_and_reset) {
     Cmd cmd = {};
     cmd.start_build(ExecutableOptions{}, "clang++");
@@ -1242,6 +1335,47 @@ TEST(test_ezbuild_file_needs_rebuilt_cpp_newer_obj_does_not_rebuild) {
     return true;
 }
 #endif
+
+namespace {
+    char _captured_text[256] = {};
+    usize _captured_text_length = 0;
+
+    void logger_capture_text(LogLevel level, const char* const format, va_list args)
+    {
+        UNUSED(level);
+        const usize capacity = sizeof(_captured_text) - _captured_text_length;
+        const int written = vsnprintf(_captured_text + _captured_text_length, capacity, format, args);
+        if (written > 0) _captured_text_length += (usize)written;
+    }
+}
+
+TEST(test_ezbuild_report_error_min_level) {
+    // report_error() prints the OS text as LOG_EMPTY after the LOG_ERROR message, and on unix it appends
+    // the line break as LOG_EMPTY too. The minimum level must not cut them out of a printed error
+    FileHandle handle = INVALID_FILE_HANDLE;
+    ScopedLogger capture(logger_capture_text);
+    {
+        _captured_text_length = 0;
+        ScopedLogMinLevel only_errors(LOG_ERROR);
+        TEST_ASSERT(!open_file(StrView("ezbuild_missing_file_which_does_not_exist"), handle));
+
+        StrView captured(_captured_text, _captured_text_length);
+        TEST_ASSERT(captured.contains(StrView("Could not open file")));
+        TEST_ASSERT(captured.contains('\n')); // came from the OS text or from the report line break, not from the message itself
+    }
+
+    {
+        _captured_text_length = 0;
+        ScopedLogMinLevel silence(LOG_DISABLE);
+        TEST_ASSERT(!open_file(StrView("ezbuild_missing_file_which_does_not_exist"), handle));
+        TEST_ASSERT(_captured_text_length == 0);
+    }
+
+    _captured_text_length = 0;
+    log_info("level was restored");
+    TEST_ASSERT(_captured_text_length > 0);
+    return true;
+}
 
 void register_ezbuild_tests(TestRunner& runner)
 {

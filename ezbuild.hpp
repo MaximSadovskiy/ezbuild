@@ -205,6 +205,9 @@ namespace Sl
     FlagsCompiler get_compiler();
     FlagsCompiler get_compiler_from_name(StrView compiler_name);
     const char* get_compiler_name(FlagsCompiler compiler = get_compiler(), bool is_cpp = true);
+    // Checks if command can be executed from the current environment (searched the same way as the OS searches for commands).
+    // If command contains '/' or '\', it will be treated as a path to the executable instead
+    bool is_command_in_path(StrView command_name);
     FlagsSystem get_system();
     const char* get_system_name(FlagsSystem system = get_system());
 
@@ -328,6 +331,11 @@ namespace Sl
         void build_tree_of_folders(StrView file);
         // Returns compiler based on custom_compiler if set, otherwise detects system compiler
         FlagsCompiler get_effective_compiler();
+        // Returns compiler name (or path) which is used in build commands
+        StrView get_effective_compiler_name();
+        // Checks that compiler can actually be executed (found in PATH or at provided path). If not - reports an error.
+        // Must be called only after a compiler invocation failed, to explain the reason: searching PATH upfront would only waste time
+        bool check_compiler_available();
         // Check if build is started, if not exits the program
         void check_start_build();
     public:
@@ -347,6 +355,7 @@ namespace Sl
         bool           incremental_build = true;
         u32            max_concurrent_processes = 0;
         StrView        _custom_compiler = "";
+        bool           is_cpp = true;
     };
 
     struct FileTime
@@ -433,12 +442,20 @@ namespace Sl
     inline static void report_error(const char* const format, ...) SL_PRINTF_FORMATER(1, 2);
     inline static void report_error(const char* const format, ...)
     {
+        if (!log_level_enabled(LOG_ERROR)) return;
+
+        // One report is several log calls: the message itself and the OS text which follows it as LOG_EMPTY.
+        // The minimum level is lowered for the whole report, otherwise the OS text (and the unix line break)
+        // could be filtered out and the error would be cut in half. LOG_DISABLE still stays a total silence
         va_list args;
         va_start(args, format);
-        logger_handler(LOG_ERROR, format, args);
-        log(": %s", get_error_message());
-        if (get_system() != FlagsSystem::WINDOWS)
-            log("\n");
+        {
+            ScopedLogMinLevel whole_report(LOG_EMPTY);
+            log_va(LOG_ERROR, format, args);
+            log(": %s", get_error_message());
+            if (get_system() != FlagsSystem::WINDOWS)
+                log("\n");
+        }
         va_end(args);
     }
 
@@ -608,6 +625,7 @@ namespace Sl
     }
     bool get_file_size(FileHandle file_handle, usize& file_size_out)
     {
+        file_size_out = 0;
         bool result = false;
 
         #if defined(_WIN32)
@@ -1436,6 +1454,7 @@ namespace Sl
         if (!success) {
             report_error("Could not create process \"" SV_FORMAT "\"", (int)_count, _data);
             if (opt.reset_command) reset();
+            if (opt.async) opt.async->push(Process(INVALID_PROCESS)); // Async caller only looks at the pushed processes, so the failure must be visible there
             return Process(INVALID_PROCESS);
         }
         proc = Process(procInfo.hProcess, procInfo.hThread);
@@ -1443,6 +1462,7 @@ namespace Sl
         pid_t cpid = fork();
         if (cpid < 0) {
             report_error("Could not fork child process");
+            if (opt.async) opt.async->push(Process());
             return Process();
         }
 
@@ -1719,6 +1739,30 @@ namespace Sl
         return get_compiler();
     }
 
+    StrView Cmd::get_effective_compiler_name()
+    {
+        if (_custom_compiler.size > 0)
+            return _custom_compiler;
+        return StrView(get_compiler_name(get_effective_compiler(), is_cpp));
+    }
+
+    bool Cmd::check_compiler_available()
+    {
+        const StrView compiler_name = get_effective_compiler_name();
+        bool available = false;
+        {
+            ScopedLogger _(logger_muted);
+            available = is_command_in_path(compiler_name);
+        }
+        if (available) return true;
+
+        if (compiler_name.find_first_of_chars("/\\") != StrView::INVALID_INDEX)
+            log_error("Compiler \"" SV_FORMAT "\" was not found. Make sure that path to the compiler is valid and it is executable\n", SV_ARG(compiler_name));
+        else
+            log_error("Compiler \"" SV_FORMAT "\" was not found. Check if \"" SV_FORMAT "\" is in your PATH\n", SV_ARG(compiler_name), SV_ARG(compiler_name));
+        return false;
+    }
+
     void Cmd::check_start_build() {
         if (!_build_started) {
             log_error("You must call start_build() first, noob.\n");
@@ -1735,6 +1779,7 @@ namespace Sl
         _build_started = true;
         reserve(1024);
         this->incremental_build = opt.incremental_build;
+        this->is_cpp = opt.is_cpp;
         _custom_compiler = custom_compiler;
         const auto compiler = get_effective_compiler();
         if (custom_compiler.size > 0) {
@@ -2302,9 +2347,11 @@ namespace Sl
                         if (open_file(dependency_path, dependency_file)) {
                             FileTime dependency_time;
                             if (get_file_time(dependency_file, dependency_time)) {
+                                usize file_size;
+                                get_file_size(dependency_file, file_size);
                                 s32 compare;
                                 if (compare_file_time_with_provided(file, dependency_time.last_write_time, compare)) {
-                                    if (compare > 0) need_to_recreate_dependency_file = false;
+                                    if (compare > 0 && file_size > 0) need_to_recreate_dependency_file = false;
                                 }
                             }
                             close_file(dependency_file);
@@ -2327,17 +2374,17 @@ namespace Sl
                     } else
                         append("-MM ");
                     append(file.data, file.size);
+                    bool dependencies_ok = false;
                     {
-                        auto saved_logger = log_get_current();
-                        log_set_current(logger_muted);
-                        if (!execute(options).wait()) {
-                            close_file(dependency_file);
-                            log_set_current(saved_logger);
-                            log_error("Failed to get dependencies of file: \"" SV_FORMAT "\"\n", SV_ARG(file));
-                            return false;
-                        }
+                        ScopedLogMinLevel silence(LOG_DISABLE); // Errors of this attempt are noise, the real reason is reported right after the scope
+                        dependencies_ok = execute(options).wait();
                         close_file(dependency_file);
-                        log_set_current(saved_logger);
+                        if (!dependencies_ok) delete_file(dependency_path); // Incomplete dependency file is worse than none
+                    }
+                    if (!dependencies_ok) {
+                        check_compiler_available(); // Tells if the compiler itself is missing, otherwise the error below is the only hint
+                        log_error("Failed to get dependencies of file: \"" SV_FORMAT "\"\n", SV_ARG(file));
+                        return false;
                     }
                 }
                 this->_count = mark;
@@ -2366,15 +2413,19 @@ namespace Sl
                     options.reset_command = false;
                     options.async = &procs;
                     if (procs.count() >= max_procs) {
-                        if (!procs.wait_all())
+                        if (!procs.wait_all()) {
+                            check_compiler_available();
                             return false;
+                        }
                     }
                     execute(options);
                 }
                 this->_count = mark;
             }
-            if (!procs.wait_all())
+            if (!procs.wait_all()) {
+                check_compiler_available();
                 return false;
+            }
             if (needs_to_rebuilt) {
                 append_custom_flags();
                 append_output_name(compiler);
@@ -2390,6 +2441,7 @@ namespace Sl
                 append_libraries();
                 log_info("Linking executable...\n");
                 result = execute().wait();
+                if (!result) check_compiler_available();
             } else {
                 _count = 0;
                 result = true;
@@ -2409,6 +2461,7 @@ namespace Sl
             append_libraries();
             log_info("Linking executable...\n");
             result = execute().wait();
+            if (!result) check_compiler_available();
         }
         if (result && run) {
             _count = 0;
@@ -2451,6 +2504,7 @@ namespace Sl
         _output_folder = {".build", 6, true, false};
         max_concurrent_processes = 0;
         _custom_compiler = "";
+        is_cpp = true;
     }
 
     void Cmd::print()
@@ -2509,6 +2563,79 @@ namespace Sl
             }
             default: UNREACHABLE("get_compiler_name");
         }
+    }
+
+    bool is_command_in_path(StrView command_name)
+    {
+        if (command_name.size == 0 || !command_name.data) return false;
+
+        StrBuilder builder(get_global_allocator());
+        bool is_wide = command_name.is_wide;
+        const char* command = normalize_path(builder, command_name, is_wide);
+
+    #ifdef _WIN32
+        // SearchPath() is not used because on some Windows versions it fails with ERROR_INVALID_PARAMETER
+        // even for commands that can be launched. CreateProcess() is asked instead, because it is the API
+        // that actually launches commands here, so its answer can not diverge from the real build.
+        // The created process is killed right away and CREATE_NO_WINDOW makes it silent,
+        // so the command gets neither time nor output to do anything.
+        usize command_size = is_wide ? memory_wstrlen(EZBUILD_WIDEN(command)) : memory_strlen(command);
+        command_size += is_wide ? sizeof(wchar_t) : 1; // terminating null
+        char* command_line = (char*)get_global_allocator()->allocate(command_size);
+        memory_copy(command_line, command_size, command, command_size);
+
+        PROCESS_INFORMATION proc_info;
+        ZeroMemory(&proc_info, sizeof(proc_info));
+        bool created = false;
+        if (is_wide) {
+            STARTUPINFOW start_info;
+            ZeroMemory(&start_info, sizeof(start_info));
+            start_info.cb = sizeof(start_info);
+            created = CreateProcessW(NULL, (wchar_t*)command_line, NULL, NULL, FALSE, CREATE_NO_WINDOW, NULL, NULL, &start_info, &proc_info);
+        } else {
+            STARTUPINFOA start_info;
+            ZeroMemory(&start_info, sizeof(start_info));
+            start_info.cb = sizeof(start_info);
+            created = CreateProcessA(NULL, command_line, NULL, NULL, FALSE, CREATE_NO_WINDOW, NULL, NULL, &start_info, &proc_info);
+        }
+        if (!created) return false;
+
+        TerminateProcess(proc_info.hProcess, 0);
+        CloseHandle(proc_info.hProcess);
+        CloseHandle(proc_info.hThread);
+        return true;
+    #else
+        // execvp behaviour: if command contains '/', it is used as a path directly, otherwise PATH is searched
+        if (strchr(command, '/') != nullptr)
+            return access(command, X_OK) == 0;
+
+        const char* path_env = getenv("PATH");
+        if (path_env == nullptr) return false;
+
+        const usize command_size = memory_strlen(command);
+        StrView path_value = path_env;
+        StrBuilder candidate_path(get_global_allocator());
+        while (path_value.size > 0) {
+            auto separator = path_value.find_first(':');
+            StrView folder = path_value;
+            if (separator != StrView::INVALID_INDEX) {
+                folder.size = separator;
+                path_value.chop_left(separator + 1);
+            } else {
+                path_value.size = 0;
+            }
+
+            candidate_path.clear();
+            if (folder.size == 0) candidate_path.append(".", 1); // Empty PATH entry means current directory
+            else candidate_path.append(folder.data, folder.size);
+            candidate_path.append("/", 1);
+            candidate_path.append(command, command_size);
+            candidate_path.append_null(false);
+
+            if (access(candidate_path.data(), X_OK) == 0) return true;
+        }
+        return false;
+    #endif // !_WIN32
     }
 
     FlagsSystem get_system()
@@ -2680,8 +2807,9 @@ namespace Sl
             cmd.add_define("_DEBUG");
         #endif // _WIN32
     #else
-        // If not debug, we mute old ezbuild trace
-        ScopedLogger _(logger_muted);
+        // If not debug, we hide old ezbuild trace, but keep errors: otherwise a broken build
+        // script (e.g. the compiler is not in PATH) exits without printing anything at all
+        ScopedLogMinLevel _(LOG_ERROR);
     #endif
         cmd.start_build(options);
         cmd.add_source_file(source_path);

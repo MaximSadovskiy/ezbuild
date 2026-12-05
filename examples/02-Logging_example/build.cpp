@@ -42,6 +42,16 @@ int main(int argc, char **argv)
     }
 
     {
+        // Or you can keep the current logger and only raise the minimum level in this scope
+        ScopedLogMinLevel _(LOG_WARNING);
+
+        log_trace("You cannot see this trace message\n");
+        log_info("You cannot see this info message\n");
+        log_warning("But warnings and errors are visible\n");
+        log_error("This one is visible too\n");
+    }
+
+    {
         // Disable logging in this scope
         ScopedLogger _(logger_muted);
         log_error("You cannot see this message\n");

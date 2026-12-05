@@ -1370,13 +1370,16 @@ namespace Sl
     };
 
     enum LogLevel {
-        LOG_EMPTY = 0, // EMPTY = doesn't print it's level (but others do)
+        LOG_EMPTY = 0, // EMPTY = doesn't print it's level (but others do). It continues an already printed message
         LOG_TRACE,
         LOG_INFO,
         LOG_WARNING,
         LOG_ERROR,
         LOG_DISABLE
     };
+    // log_set_min_level() compares levels numerically, so the declaration order here IS the severity order
+    static_assert(LOG_TRACE < LOG_INFO && LOG_INFO < LOG_WARNING && LOG_WARNING < LOG_ERROR && LOG_ERROR < LOG_DISABLE,
+                  "LogLevel must be ordered by severity, because minimum level filtering relies on it");
 
     // call this functions
     Sl_DEF void log(const char* const format, ...) SL_PRINTF_FORMATER(1, 2); // LOG_EMPTY
@@ -1397,6 +1400,19 @@ namespace Sl
     Sl_DEF void logger_colored(LogLevel level, const char* const format, va_list args);
     Sl_DEF void logger_muted(LogLevel level, const char* const format, va_list args);
 
+    // Minimum level: everything below it is skipped before it reaches the logger handler.
+    // LOG_DISABLE skips everything, LOG_EMPTY (the default) prints everything
+    Sl_DEF void log_set_min_level(LogLevel level);
+    LogLevel log_get_min_level();
+
+    // Tells if a message of this level would be printed with the current minimum level
+    Sl_DEF bool log_level_enabled(LogLevel level);
+
+    // Single entry point of all logging: filters by the minimum level and then calls the current logger handler.
+    // Custom variadic loggers (report_error() in ezbuild, for example) must call this instead of calling
+    // the handler directly, otherwise they silently bypass the minimum level
+    Sl_DEF void log_va(LogLevel level, const char* const format, va_list args);
+
     // Useful for changing log for current scope, for example: if you want to mute logger.
     struct ScopedLogger
     {
@@ -1410,6 +1426,22 @@ namespace Sl
         ScopedLogger(const ScopedLogger&) = delete;
         ScopedLogger& operator=(const ScopedLogger&) = delete;
         Logger_handler saved_logger;
+    };
+
+    // Same as ScopedLogger, but instead of replacing the logger it raises the minimum level for the current scope.
+    // The logger itself (default/colored/custom) is kept untouched
+    struct ScopedLogMinLevel
+    {
+        ScopedLogMinLevel(LogLevel min_level) {
+            saved_level = log_get_min_level();
+            log_set_min_level(min_level);
+        }
+        ~ScopedLogMinLevel() {
+            log_set_min_level(saved_level);
+        }
+        ScopedLogMinLevel(const ScopedLogMinLevel&) = delete;
+        ScopedLogMinLevel& operator=(const ScopedLogMinLevel&) = delete;
+        LogLevel saved_level;
     };
 
     #define SV_LIT(str_lit) StrView(str_lit, sizeof(str_lit) - sizeof(str_lit[0]), true, false)
@@ -1571,6 +1603,7 @@ namespace Sl
 {
     static SL_THREAD_LOCAL Allocator* _global_alloc = nullptr;
     static SL_THREAD_LOCAL Logger_handler logger_handler = logger_default;
+    static SL_THREAD_LOCAL LogLevel logger_min_level = LOG_EMPTY;
 
     Allocator* get_global_allocator() noexcept
     {
@@ -2418,11 +2451,32 @@ namespace Sl
         return memory_duplicate(allocator, ptr, memory_strlen((const char*)ptr));
     }
 
+    void log_set_min_level(LogLevel level)
+    {
+        logger_min_level = level;
+    }
+
+    LogLevel log_get_min_level()
+    {
+        return logger_min_level;
+    }
+
+    bool log_level_enabled(LogLevel level)
+    {
+        return level >= logger_min_level;
+    }
+
+    void log_va(LogLevel level, const char* const format, va_list args)
+    {
+        if (level < logger_min_level) return;
+        logger_handler(level, format, args);
+    }
+
     void log_level(LogLevel level, const char* const format, ...)
     {
         va_list args;
         va_start(args, format);
-        logger_handler(level, format, args);
+        log_va(level, format, args);
         va_end(args);
     }
 
@@ -2495,35 +2549,35 @@ namespace Sl
     {
         va_list args;
         va_start(args, format);
-        logger_handler(LOG_EMPTY, format, args);
+        log_va(LOG_EMPTY, format, args);
         va_end(args);
     }
     void log_trace(const char* const format, ...)
     {
         va_list args;
         va_start(args, format);
-        logger_handler(LOG_TRACE, format, args);
+        log_va(LOG_TRACE, format, args);
         va_end(args);
     }
     void log_info(const char* const format, ...)
     {
         va_list args;
         va_start(args, format);
-        logger_handler(LOG_INFO, format, args);
+        log_va(LOG_INFO, format, args);
         va_end(args);
     }
     void log_warning(const char* const format, ...)
     {
         va_list args;
         va_start(args, format);
-        logger_handler(LOG_WARNING, format, args);
+        log_va(LOG_WARNING, format, args);
         va_end(args);
     }
     void log_error(const char* const format, ...)
     {
         va_list args;
         va_start(args, format);
-        logger_handler(LOG_ERROR, format, args);
+        log_va(LOG_ERROR, format, args);
         va_end(args);
     }
 
