@@ -117,7 +117,7 @@ TEST(test_hashmap_for_each) {
     map.insert(2, 20);
     map.insert(3, 30);
     int sum = 0;
-    map.forEach([&](int k, int v) { sum += v; });
+    map.forEach([&](int, int v) { sum += v; });
     TEST_ASSERT(sum == 60);
     return true;
 }

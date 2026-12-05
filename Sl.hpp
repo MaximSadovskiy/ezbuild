@@ -244,17 +244,16 @@ namespace Sl
         Allocator* _allocator; // Optional, if set: it will allocate memory from this allocator istead of SL_ARRAY_REALLOC
         float grow_rate;
     public:
-        static constexpr usize INVALID_INDEX = -1;
+        static constexpr usize INVALID_INDEX = (usize)-1;
 
-        Array(Allocator* allocator = nullptr, float grow_rate = 2.0)
+        Array(Allocator* allocator = nullptr, float grow_rate_in = 2.0f)
         {
-            ASSERT_DEBUG(grow_rate > 1.0);
-            if (!(grow_rate > 1.0f)) grow_rate = 2.0f;
-            this->_allocator = allocator;
-            this->_data = nullptr;
-            this->_capacity = 0;
-            this->_count = 0;
-            this->grow_rate = grow_rate;
+            ASSERT_DEBUG(grow_rate_in > 1.0f);
+            grow_rate = grow_rate_in > 1.0f ? grow_rate_in : 2.0f;
+            _allocator = allocator;
+            _data = nullptr;
+            _capacity = 0;
+            _count = 0;
         }
 
         // Transfers ownership without destroying the elements.
@@ -1158,7 +1157,8 @@ namespace Sl
         void insert(K key, Args&&... args) noexcept
         {
             const usize old_capacity = _table.capacity();
-            if (_count + 1 > _table.capacity() * _max_load) grow();
+            const usize load_limit = (_max_load >= 1.0f) ? old_capacity : scaled_capacity(old_capacity, _max_load);
+            if (_count + 1 > load_limit) grow();
             ASSERT(_table.capacity() > 0, "HashMap has no table capacity");
 
             auto capacity = _table.capacity();
@@ -1254,14 +1254,15 @@ namespace Sl
 
         void grow() noexcept
         {
-            u64 new_capacity = (u64)(_table.capacity() * _grow_factor);
+            const usize old_capacity = _table.capacity();
+            usize new_capacity = scaled_capacity(old_capacity, _grow_factor);
             if (!is_power_of_two(new_capacity))
                 new_capacity = next_power_of_two(new_capacity);
-            if (new_capacity <= _table.capacity())
-                new_capacity = next_power_of_two(_table.capacity() + 1);
+            if (new_capacity <= old_capacity)
+                new_capacity = next_power_of_two(old_capacity + 1);
 
             Array<Entry> new_table {_table.allocator()};
-            new_table.reserve((usize)new_capacity);
+            new_table.reserve(new_capacity);
             ASSERT(new_table.capacity() >= new_capacity, "HashMap::grow allocation failed");
             if (new_table.capacity() < new_capacity) return;
 
@@ -1276,8 +1277,6 @@ namespace Sl
                     const bool inserted = insert_inner(new_table, std::move(slot.key), std::move(slot.value));
                     ASSERT_DEBUG(inserted);
                     if (!inserted) {
-                        // Unreachable while max_load < 1 and grow_factor > 1.
-                        // Restore the count and keep the old table.
                         new_table.cleanup();
                         _count = 0;
                         for (usize j = 0; j < _table.capacity(); ++j)
@@ -1318,6 +1317,15 @@ namespace Sl
             _table.cleanup();
         }
     private:
+        static usize scaled_capacity(usize capacity, float factor) noexcept
+        {
+            const long double max_value = static_cast<long double>((usize)-1);
+            const long double scaled = static_cast<long double>(capacity) * static_cast<long double>(factor);
+            if (scaled <= 0.0L) return 0;
+            if (scaled >= max_value) return (usize)-1;
+            return static_cast<usize>(scaled);
+        }
+
         static constexpr bool is_power_of_two(usize n) noexcept
         {
             return n > 0 && (n & (n - 1)) == 0;
@@ -1444,23 +1452,18 @@ namespace Sl
         LogLevel saved_level;
     };
 
-    #define SV_LIT(str_lit) StrView(str_lit, sizeof(str_lit) - sizeof(str_lit[0]), true, false)
+    #define SV_LIT(str_lit) StrView(str_lit, sizeof(str_lit) - sizeof(str_lit[0]))
     #define SV_FORMAT "%.*s"
     #define SV_ARG(sv) (int)((sv).size), (sv).data
     struct StrView
     {
         const char* data;
         usize size;
-        u16 is_null_terminated;
-        u16 is_wide;
-        u32 reserved;
 
-        static constexpr usize INVALID_INDEX = -1;
+        static constexpr usize INVALID_INDEX = (usize)-1;
 
-        StrView(const char* str, usize size, bool is_null_terminated, bool is_wide);
         StrView(const char* str, usize size);
         StrView(const char* str);
-        StrView(const wchar_t* wstr);
         StrView();
         StrView sub_view(usize start_index, usize end_index);
         StrView chop_left(usize count) noexcept;
@@ -1498,6 +1501,161 @@ namespace Sl
         static u64 hash(u64 seed, const StrView& key, Hasher_fn callback);
     };
 
+    // String view with extra metadata: null-termination and wide bytes.
+    struct NullStrView : StrView
+    {
+        bool is_null_terminated;
+        bool is_wide;
+
+        static constexpr usize INVALID_INDEX = StrView::INVALID_INDEX;
+
+        NullStrView()
+            : StrView(), is_null_terminated(false), is_wide(false)
+        {}
+
+        NullStrView(const NullStrView& other) = default;
+        NullStrView(const StrView& other)
+            : StrView(other), is_null_terminated(false), is_wide(false)
+        {}
+
+        NullStrView(const char* str, usize size_, bool null_terminated = false, bool wide = false)
+            : StrView(str, size_), is_null_terminated(null_terminated), is_wide(wide)
+        {}
+
+        NullStrView(const char* str)
+            : StrView(str), is_null_terminated(true), is_wide(false)
+        {}
+
+        NullStrView(const wchar_t* wstr)
+            : StrView(static_cast<const char*>(static_cast<const void*>(wstr)), memory_wstrlen(wstr)), is_null_terminated(true), is_wide(true)
+        {}
+
+        NullStrView& operator=(const NullStrView& other) = default;
+
+        StrView to_string_view() const noexcept
+        {
+            return static_cast<StrView>(*this);
+        }
+
+        NullStrView sub_view(usize start_index, usize end_index)
+        {
+            ASSERT_TRUE(start_index <= end_index && end_index <= size);
+            NullStrView sub{data + start_index, end_index - start_index};
+            sub.is_wide = is_wide;
+            sub.is_null_terminated = (end_index == size && is_null_terminated);
+            return sub;
+        }
+
+        NullStrView chop_left(usize count) noexcept
+        {
+            if (count > size) { ASSERT_TRUE(size >= count); count = size; }
+            const usize old_size = size;
+
+            NullStrView chopped{data, count};
+            chopped.is_wide = is_wide;
+            chopped.is_null_terminated = (count == old_size && is_null_terminated);
+
+            data += count;
+            size -= count;
+            return chopped;
+        }
+
+        NullStrView chop_right(usize count) noexcept
+        {
+            if (count > size) { ASSERT_TRUE(size >= count); count = size; }
+
+            NullStrView chopped{data + (size - count), count};
+            chopped.is_wide = is_wide;
+            chopped.is_null_terminated = (count > 0 && is_null_terminated);
+
+            if (count > 0) {
+                size -= count;
+                is_null_terminated = false;
+            }
+            return chopped;
+        }
+
+        NullStrView chop_left_by_delimeter(StrView delim) noexcept
+        {
+            ASSERT_TRUE(!delim.is_empty());
+
+            usize pos = find_first(delim);
+            if (pos == INVALID_INDEX) {
+                NullStrView copy = *this;
+                data = nullptr;
+                size = 0;
+                is_null_terminated = false;
+                is_wide = false;
+                return copy;
+            }
+
+            const usize old_size = size;
+            NullStrView chopped{data, pos + delim.size};
+            chopped.is_wide = is_wide;
+            chopped.is_null_terminated = (pos + delim.size == old_size && is_null_terminated);
+
+            data += pos + delim.size;
+            size -= pos + delim.size;
+            return chopped;
+        }
+
+        NullStrView chop_right_by_delimeter(StrView delim) noexcept
+        {
+            ASSERT_TRUE(!delim.is_empty());
+
+            usize pos = find_last(delim);
+            if (pos == INVALID_INDEX) {
+                NullStrView copy = *this;
+                data = nullptr;
+                size = 0;
+                is_null_terminated = false;
+                is_wide = false;
+                return copy;
+            }
+
+            NullStrView chopped{data + pos, size - pos};
+            chopped.is_wide = is_wide;
+            chopped.is_null_terminated = is_null_terminated;
+
+            size = pos;
+            is_null_terminated = false;
+            return chopped;
+        }
+
+        usize trim_left_char(char ch) noexcept
+        {
+            usize trimed_count = 0;
+            while (size > 0 && *data == ch) {
+                ++trimed_count;
+                ++data;
+                --size;
+            }
+            return trimed_count;
+        }
+
+        usize trim_right_char(char ch) noexcept
+        {
+            usize trimed_count = 0;
+            while (size > 0 && *(data + size - 1) == ch) {
+                ++trimed_count;
+                --size;
+            }
+            if (trimed_count > 0) is_null_terminated = false;
+            return trimed_count;
+        }
+
+        usize trim_left() noexcept { return trim_left_char(' '); }
+        usize trim_right() noexcept { return trim_right_char(' '); }
+
+        usize trim() noexcept
+        {
+            usize total = 0;
+            total += trim_left();
+            total += trim_right();
+            return total;
+        }
+    };
+
     #define SB_FORMAT "%.*s"
     #define SB_ARG(sv) (int)((sv).count()), (sv).data()
     struct StrBuilder : Array<char>
@@ -1518,7 +1676,10 @@ namespace Sl
         StrBuilder& cleanup() noexcept;
         Allocator* current_allocator() const noexcept;
         char* to_cstring_alloc(Allocator* allocator = nullptr) const noexcept;
-        StrView to_string_view(bool is_null_terminated = false, bool is_wide = false) const noexcept;
+        StrView to_string_view() const noexcept;
+        // If append_null is true (default), appends null terminator(s) while keeping logical count.
+        // If append_null is false, the builder is assumed to already be null-terminated.
+        NullStrView to_null_string_view(bool is_wide = false, bool append_null = true) noexcept;
         StrBuilder& copy_from(const StrBuilder& other) noexcept;
         StrBuilder& operator<<(StrView str) noexcept; // calls append_escaped()
         StrBuilder& operator<<(const char* str) noexcept; // calls append_escaped()
@@ -1911,8 +2072,8 @@ namespace Sl
         log("|---------------------\n");
         log("|  chunk_count: %zu\n", chunk_count);
         log("|  chunk_size: %zu\n", chunk_size);
-        log("|  current_chunk: %p\n", pool);
-        log("|  root_chunk: %p\n", root);
+        log("|  current_chunk: %p\n", (void*)pool);
+        log("|  root_chunk: %p\n", (void*)root);
         log("|---------------------\n");
     }
 
@@ -2199,9 +2360,30 @@ namespace Sl
         return str;
     }
 
-    Sl::StrView StrBuilder::to_string_view(bool is_null_terminated, bool is_wide) const noexcept
+    Sl::StrView StrBuilder::to_string_view() const noexcept
     {
-        return Sl::StrView(_data, _count * sizeof(char), is_null_terminated, is_wide);
+        return Sl::StrView(_data, _count * sizeof(char));
+    }
+
+    Sl::NullStrView StrBuilder::to_null_string_view(bool is_wide, bool append_null) noexcept
+    {
+        if (append_null) {
+            const usize terminator_count = is_wide ? sizeof(wchar_t) : 1;
+            const usize needed_capacity = _count + terminator_count;
+            reserve(needed_capacity);
+            ASSERT(_capacity >= needed_capacity, "StrBuilder::to_null_string_view: allocation failed");
+
+            if (_data != nullptr) {
+                _data[_count] = '\0';
+                if (is_wide) {
+                    for (s32 i = 1; i < sizeof(wchar_t); ++i)
+                        _data[_count + i] = '\0';
+                }
+            }
+        }
+
+        if (_data == nullptr) return Sl::NullStrView{};
+        return Sl::NullStrView(_data, _count * sizeof(char), true, is_wide);
     }
 
     StrBuilder& StrBuilder::operator<<(StrView str) noexcept
@@ -2582,32 +2764,19 @@ namespace Sl
     }
 
     StrView::StrView(const char* str, usize size)
-        : data(str), size(size), is_null_terminated(false), is_wide(false), reserved(0)
-    {
-    }
-
-    StrView::StrView(const char* str, usize size, bool is_null_terminated, bool is_wide)
-        : data(str), size(size), is_null_terminated(is_null_terminated), is_wide(is_wide), reserved(0)
+        : data(str), size(size)
     {
     }
 
     StrView::StrView(const char* str)
-        : data(str), is_null_terminated(true), is_wide(false), reserved(0)
+        : data(str), size(0)
     {
         ASSERT_NOT_NULL(str);
         this->size = memory_strlen(str);
     }
 
-    StrView::StrView(const wchar_t* wstr)
-        : is_null_terminated(true), is_wide(true), reserved(0)
-    {
-        ASSERT_NOT_NULL(wstr);
-        this->data = (const char*) wstr;
-        this->size = memory_wstrlen(wstr);
-    }
-
     StrView::StrView()
-        : data(nullptr), size(0), is_null_terminated(false), is_wide(false), reserved(0)
+        : data(nullptr), size(0)
     {
     }
 
@@ -2801,7 +2970,6 @@ namespace Sl
             ++trimed_count;
             --size;
         }
-        if (trimed_count > 0) is_null_terminated = false;
         return trimed_count;
     }
 
@@ -2825,7 +2993,7 @@ namespace Sl
 
     s32 StrView::compare(StrView sv) const noexcept
     {
-        return memory_compare(data, size, sv.data, sv.size);
+        return (s32)memory_compare(data, size, sv.data, sv.size);
     }
 
     bool StrView::equals(StrView sv) const noexcept
@@ -2844,14 +3012,14 @@ namespace Sl
     StrView StrView::sub_view(usize start_index, usize end_index)
     {
         ASSERT_TRUE(start_index <= end_index && end_index <= size);
-        StrView sub{data + start_index, end_index - start_index, false, (bool)is_wide};
+        StrView sub{data + start_index, end_index - start_index};
         return sub;
     }
 
     StrView StrView::chop_left(usize count) noexcept
     {
-        if (count > size) { ASSERT_TRUE(size >= count); count = size; }        
-        StrView chopped{data, count, false, (bool)is_wide};
+        if (count > size) { ASSERT_TRUE(size >= count); count = size; }
+        StrView chopped{data, count};
         data += count;
         size -= count;
         return chopped;
@@ -2859,12 +3027,9 @@ namespace Sl
 
     StrView StrView::chop_right(usize count) noexcept
     {
-        if (count > size) { ASSERT_TRUE(size >= count); count = size; }        
-        StrView chopped{data + (size - count), count, (bool)is_null_terminated, (bool)is_wide};
-        if (count > 0) {
-            is_null_terminated = false;
-            size -= count;
-        }
+        if (count > size) { ASSERT_TRUE(size >= count); count = size; }
+        StrView chopped{data + (size - count), count};
+        size -= count;
         return chopped;
     }
 
@@ -2875,11 +3040,12 @@ namespace Sl
         usize pos = find_first(delim);
         if (pos == INVALID_INDEX) {
             StrView copy = *this;
-            memory_zero(this, sizeof(*this));
+            data = nullptr;
+            size = 0;
             return copy;
         }
 
-        StrView chopped{data, pos + delim.size, false, (bool)is_wide};
+        StrView chopped{data, pos + delim.size};
         data += pos + delim.size;
         size -= pos + delim.size;
         return chopped;
@@ -2892,12 +3058,12 @@ namespace Sl
         usize pos = find_last(delim);
         if (pos == INVALID_INDEX) {
             StrView copy = *this;
-            memory_zero(this, sizeof(*this));
+            data = nullptr;
+            size = 0;
             return copy;
         }
 
-        StrView chopped{data + pos, size - pos, false, (bool)is_wide};
-        is_null_terminated = false;
+        StrView chopped{data + pos, size - pos};
         size = pos;
         return chopped;
     }

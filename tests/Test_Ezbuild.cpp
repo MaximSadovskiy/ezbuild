@@ -6,9 +6,9 @@ using namespace Sl;
 namespace {
     TestCase* _tests = nullptr;
 
-    void delete_folder_recursive(StrView folder);
+    void delete_folder_recursive(NullStrView folder);
 
-    void delete_folder_recursive(StrView folder)
+    void delete_folder_recursive(NullStrView folder)
     {
         ScopedLogger mute(logger_muted);
         Array<FileEntry> files(get_global_allocator());
@@ -21,9 +21,7 @@ namespace {
             full.append(folder.data, folder.size);
             full.append('/');
             full.append(entry.name.data, entry.name.size);
-            full.append_null(false);
-
-            StrView path = full.to_string_view(true);
+            NullStrView path = full.to_null_string_view();
             if (entry.type == FileType::DIRECTORY)
                 delete_folder_recursive(path);
             else
@@ -104,7 +102,7 @@ namespace {
     {
         cmd.trim();
         cmd.append_null(false);
-        return cmd.to_string_view(true);
+        return cmd.to_string_view();
     }
 
 #ifdef _WIN32
@@ -279,9 +277,7 @@ TEST(test_ezbuild_create_folders_backslash_and_mixed) {
         path.append(StrView("a"));
         path.append(0x5C);
         path.append(StrView("b"));
-        path.append_null(false);
-
-        TEST_ASSERT(create_folders(path.to_string_view(true)));
+        TEST_ASSERT(create_folders(path.to_null_string_view()));
         TEST_ASSERT(folder_exists_for_test(StrView("test_create_folders/backslash/a/b")));
         path.cleanup();
     }
@@ -295,9 +291,7 @@ TEST(test_ezbuild_create_folders_backslash_and_mixed) {
         path.append(StrView("x"));
         path.append(0x5C);
         path.append(StrView("y"));
-        path.append_null(false);
-
-        TEST_ASSERT(create_folders(path.to_string_view(true)));
+        TEST_ASSERT(create_folders(path.to_null_string_view()));
         TEST_ASSERT(folder_exists_for_test(StrView("test_create_folders/mixed/x/y")));
         path.cleanup();
     }
@@ -398,11 +392,10 @@ TEST(test_ezbuild_cmd_build_tree_of_folders_backslash) {
         path.append(StrView("b"));
         path.append(0x5C);
         path.append(StrView("c.cpp"));
-        path.append_null(false);
 
         Cmd cmd = {};
         cmd.output_folder(StrView("test_cmd_tree"));
-        cmd.build_tree_of_folders(path.to_string_view(true));
+        cmd.build_tree_of_folders(path.to_null_string_view());
 
         TEST_ASSERT(folder_exists_for_test(StrView("test_cmd_tree/a/b")));
         path.cleanup();
@@ -415,11 +408,10 @@ TEST(test_ezbuild_cmd_build_tree_of_folders_backslash) {
         path.append(StrView("b"));
         path.append('/');
         path.append(StrView("c.cpp"));
-        path.append_null(false);
 
         Cmd cmd = {};
         cmd.output_folder(StrView("test_cmd_tree"));
-        cmd.build_tree_of_folders(path.to_string_view(true));
+        cmd.build_tree_of_folders(path.to_null_string_view());
 
         TEST_ASSERT(folder_exists_for_test(StrView("test_cmd_tree/a/b")));
         path.cleanup();
@@ -437,7 +429,7 @@ TEST(test_ezbuild_cmd_append_defines_compiler_specific) {
     msvc_cmd.trim();
     msvc_cmd.append_null(false);
 
-    auto msvc_view = msvc_cmd.to_string_view(true);
+    auto msvc_view = msvc_cmd.to_string_view();
     TEST_ASSERT(msvc_view.contains(StrView("/DTEST_DEFINE")));
     TEST_ASSERT(!msvc_view.contains(StrView("-DTEST_DEFINE")));
 
@@ -448,7 +440,7 @@ TEST(test_ezbuild_cmd_append_defines_compiler_specific) {
     clang_cmd.trim();
     clang_cmd.append_null(false);
 
-    auto clang_view = clang_cmd.to_string_view(true);
+    auto clang_view = clang_cmd.to_string_view();
     TEST_ASSERT(clang_view.contains(StrView("-DTEST_DEFINE")));
 
     return true;
@@ -1137,7 +1129,7 @@ TEST(test_ezbuild_cmd_storage_counts) {
 
 TEST(test_ezbuild_cmd_add_source_files_and_output_paths) {
     Cmd cmd = {};
-    const StrView files[] = { StrView("src/a.cpp"), StrView("src/b.cpp") };
+    const NullStrView files[] = { NullStrView("src/a.cpp"), NullStrView("src/b.cpp") };
     cmd.add_source_files(files, 2);
 
     TEST_ASSERT(cmd.source_files.count() == 2);
@@ -1180,7 +1172,7 @@ TEST(test_ezbuild_read_dependencies_non_msvc) {
     char content[] = "src.d: src.cpp header.h\n";
     TEST_ASSERT(write_to_file(StrView("test_read_deps/src.d"), content, sizeof(content) - 1));
 
-    Array<StrView> deps(get_global_allocator());
+    Array<NullStrView> deps(get_global_allocator());
     TEST_ASSERT(read_dependencies(StrView("src.cpp"), deps, StrView("test_read_deps"), StrView("clang++")));
     TEST_ASSERT(deps.count() == 1);
     TEST_ASSERT(deps[0].contains(StrView("header.h")));
@@ -1190,7 +1182,7 @@ TEST(test_ezbuild_read_dependencies_non_msvc) {
 }
 
 TEST(test_ezbuild_read_dependencies_missing_and_invalid) {
-    Array<StrView> deps(get_global_allocator());
+    Array<NullStrView> deps(get_global_allocator());
     ScopedLogger mute(logger_muted);
 
     TEST_ASSERT(!read_dependencies(StrView("src.txt"), deps, StrView("test_read_deps_missing"), StrView("clang++")));
@@ -1207,7 +1199,7 @@ TEST(test_ezbuild_file_needs_rebuilt_missing_errors) {
 
     {
         ScopedLogger mute(logger_muted);
-        LocalArray<StrView> deps(get_global_allocator());
+        LocalArray<NullStrView> deps(get_global_allocator());
         TEST_ASSERT(file_needs_rebuilt(StrView("test_file_needs_rebuilt_missing/target.txt"), deps) == Result::SL_ERROR);
 
         TEST_ASSERT(create_folder(StrView("test_file_needs_rebuilt_missing")));
@@ -1236,7 +1228,7 @@ TEST(test_ezbuild_file_needs_rebuilt_older_target_needs_rebuild) {
     TEST_ASSERT(set_file_write_time(target, older));
     TEST_ASSERT(set_file_write_time(dep, newer));
 
-    LocalArray<StrView> deps(get_global_allocator());
+    LocalArray<NullStrView> deps(get_global_allocator());
     deps.push(dep);
     TEST_ASSERT(file_needs_rebuilt(target, deps) == Result::SL_TRUE);
     return true;
@@ -1259,7 +1251,7 @@ TEST(test_ezbuild_file_needs_rebuilt_newer_target_does_not_rebuild) {
     TEST_ASSERT(set_file_write_time(target, newer));
     TEST_ASSERT(set_file_write_time(dep, older));
 
-    LocalArray<StrView> deps(get_global_allocator());
+    LocalArray<NullStrView> deps(get_global_allocator());
     deps.push(dep);
     TEST_ASSERT(file_needs_rebuilt(target, deps) == Result::SL_FALSE);
     return true;

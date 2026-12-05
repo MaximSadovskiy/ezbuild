@@ -25,6 +25,8 @@
 
 // Macros to safely cast char* to wchar_t* without -Wcast-align warnings
 #define EZBUILD_WIDEN(ptr) static_cast<const wchar_t*>(static_cast<const void*>(ptr))
+// Raw UTF-16 bytes of a wide literal, excluding the final null code unit
+#define EZ_WIDE_BYTES(lit) Sl::StrView(static_cast<const char*>(static_cast<const void*>(lit)), sizeof(lit) - sizeof((lit)[0]))
 
 #ifdef _WIN32
 #   define WIN32_LEAN_AND_MEAN
@@ -164,6 +166,10 @@ namespace Sl
         SL_TRUE  = 1,
     };
 
+
+
+
+
     // Checks if build script needs to be rebuilt and reruns it
     #define rebuild_itself_force(options, argc, argv, ...) Sl::rebuild_itself_args(true, (options), (argc), (argv), __FILE__, __VA_ARGS__, NULL)
     #define rebuild_itself(options, argc, argv, ...) Sl::rebuild_itself_args(false, (options), (argc), (argv), __FILE__, __VA_ARGS__, NULL)
@@ -171,43 +177,43 @@ namespace Sl
     // If build script was rebuilt last time - returns true
     bool was_script_rebuilt(int argc, char** argv);
     // Compares time of depency files with provided file. If true, that means file needs to be rebuilt. Useful for non C/C++ builds.
-    Result file_needs_rebuilt(StrView file, LocalArray<StrView>& dependency_files);
+    Result file_needs_rebuilt(NullStrView file, LocalArray<NullStrView>& dependency_files);
     // Must-have for incremental builds. This function checks depencies of C/C++ file by itself (for example #include "...").
-    Result file_needs_rebuilt_cpp(StrView obj, StrView src_file, StrView output_folder = "", StrView custom_compiler = "", HashMap<StrView, FileTimeUnit, StrView::hash>* memoization = nullptr);
+    Result file_needs_rebuilt_cpp(NullStrView obj, NullStrView src_file, NullStrView output_folder = NullStrView(), NullStrView custom_compiler = NullStrView(), HashMap<StrView, FileTimeUnit, StrView::hash>* memoization = nullptr);
     // Checks if provided argument is supported for current compiler
     bool is_flag_supported_cpp(StrView expected_flag);
     // Returns all supported flags for current compiler
     bool get_supported_flags(Array<StrView>& flags_out);
-    bool create_folder(StrView folder, bool return_error_if_folder_exist = false);
-    bool create_folders(StrView folder, bool return_error_if_any_folder_exist = false);
-    bool delete_folder(StrView folder);
-    bool is_file_exists(StrView file);
-    bool create_file(StrView file, FileHandle& handle_out, bool return_error_if_file_exist = false, FlagsFile flags = FlagsFile::FILE_OPEN_WRITE);
-    bool open_file(StrView file, FileHandle& handle_out, FlagsFile flags = FlagsFile::FILE_OPEN_READ);
+    bool create_folder(NullStrView folder, bool return_error_if_folder_exist = false);
+    bool create_folders(NullStrView folder, bool return_error_if_any_folder_exist = false);
+    bool delete_folder(NullStrView folder);
+    bool is_file_exists(NullStrView file);
+    bool create_file(NullStrView file, FileHandle& handle_out, bool return_error_if_file_exist = false, FlagsFile flags = FlagsFile::FILE_OPEN_WRITE);
+    bool open_file(NullStrView file, FileHandle& handle_out, FlagsFile flags = FlagsFile::FILE_OPEN_READ);
     // Doesn't check for existence of file
-    bool delete_file(StrView file);
-    bool write_to_file(StrView file, const char* data, usize size);
+    bool delete_file(NullStrView file);
+    bool write_to_file(NullStrView file, const char* data, usize size);
     bool write_to_file(FileHandle file_handle, const char* data, usize size);
-    bool rename_file(StrView from, StrView to);
+    bool rename_file(NullStrView from, NullStrView to);
     bool close_file(FileHandle file_handle);
     bool get_file_time(FileHandle file_handle, FileTime& file_time_out);
     bool get_file_size(FileHandle file_handle, usize& file_size_out);
     s32 compare_file_time(FileTimeUnit file_time1, FileTimeUnit file_time2);
-    bool read_folder(StrView folder_path, Array<FileEntry>& files_out);
-    bool read_entire_file(StrView file_path, StrBuilder& buffer);
+    bool read_folder(NullStrView folder_path, Array<FileEntry>& files_out);
+    bool read_entire_file(NullStrView file_path, StrBuilder& buffer);
     bool read_entire_file(FileHandle file_handle, StrBuilder& buffer);
-    bool read_dependencies(StrView depency_path, Array<StrView>& depencies_out, StrView output_folder = "", StrView custom_compiler = "");
+    bool read_dependencies(NullStrView depency_path, Array<NullStrView>& depencies_out, NullStrView output_folder = NullStrView(), NullStrView custom_compiler = NullStrView());
     // Check if argument is set
     bool is_argument_set(StrView expected_arg, int argc, char** argv);
     SystemInfo get_system_info();
     usize get_last_error_code();
     const char* get_error_message();
     FlagsCompiler get_compiler();
-    FlagsCompiler get_compiler_from_name(StrView compiler_name);
+    FlagsCompiler get_compiler_from_name(NullStrView compiler_name);
     const char* get_compiler_name(FlagsCompiler compiler = get_compiler(), bool is_cpp = true);
     // Checks if command can be executed from the current environment (searched the same way as the OS searches for commands).
     // If command contains '/' or '\', it will be treated as a path to the executable instead
-    bool is_command_in_path(StrView command_name);
+    bool is_command_in_path(NullStrView command_name);
     FlagsSystem get_system();
     const char* get_system_name(FlagsSystem system = get_system());
 
@@ -275,20 +281,20 @@ namespace Sl
     // This functions are responsible for С/C++ build
     //-------------------------------------------------------------------
         // Starts the build, appending some commands to internal buffer
-        void start_build(ExecutableOptions opt = {}, StrView custom_compiler = "");
+        void start_build(ExecutableOptions opt = {}, NullStrView custom_compiler = NullStrView());
         // End the build, flushing all the commands
         bool end_build(bool run, bool force_rebuilt = false);
     // Funtions down below can be called in between start_build() and end_build() in order to configure build steps
         // Set output file name to provided one
-        void output_file(StrView file, bool contains_ext = false);
+        void output_file(NullStrView file, bool contains_ext = false);
         // Sets the folder, where all temporary files will be generated (optional, by default ".build")
-        void output_folder(StrView folder);
+        void output_folder(NullStrView folder);
         // Add source file to build step
-        void add_source_file(StrView file);
+        void add_source_file(NullStrView file);
         // Add source files to build step from a array
-        void add_source_files(const StrView* files, usize count);
+        void add_source_files(const NullStrView* files, usize count);
         // Add source files from folder (This will add all .c and .cpp files from provided folder)
-        bool include_sources_from_folder(StrView folder_path, bool recursive = false, bool (*filter)(StrView name) = nullptr);
+        bool include_sources_from_folder(NullStrView folder_path, bool recursive = false, bool (*filter)(NullStrView name) = nullptr);
         // Add include search path
         void add_include_path(StrView path);
         // Add include search paths from a array
@@ -320,7 +326,7 @@ namespace Sl
         // Pushes warning flag into internal buffer
         void push_flag_warning(FlagsWarning warning, FlagsCompiler compiler);
         // Pushes std flag into internal buffer
-        void push_flag_std(FlagsSTD std, bool is_cpp, FlagsCompiler compiler);
+        void push_flag_std(FlagsSTD std, bool cpp, FlagsCompiler compiler);
         void link_common_win_libraries();
         void append_libraries();
         void append_libraries_paths();
@@ -328,11 +334,11 @@ namespace Sl
         void append_custom_flags();
         void append_linker_flags(FlagsCompiler compiler);
         void append_output_name(FlagsCompiler compiler, bool append_flag = true);
-        void build_tree_of_folders(StrView file);
+        void build_tree_of_folders(NullStrView file);
         // Returns compiler based on custom_compiler if set, otherwise detects system compiler
         FlagsCompiler get_effective_compiler();
         // Returns compiler name (or path) which is used in build commands
-        StrView get_effective_compiler_name();
+        NullStrView get_effective_compiler_name();
         // Checks that compiler can actually be executed (found in PATH or at provided path). If not - reports an error.
         // Must be called only after a compiler invocation failed, to explain the reason: searching PATH upfront would only waste time
         bool check_compiler_available();
@@ -341,27 +347,27 @@ namespace Sl
         // Writes "ezbuild_info.txt" into the output folder, which remembers what compiler built the obj files
         void save_build_info();
         // Deletes obj files left in the output folder (and in its subfolders)
-        void clean_output_folder(StrView folder);
+        void clean_output_folder(NullStrView folder);
         // Check if build is started, if not exits the program
         void check_start_build();
     public:
-        Array<StrView> source_paths = {};
-        Array<StrView> source_files = {};
-        Array<StrView> source_files_output = {};
-        Array<StrView> link_libraries = {};
-        Array<StrView> link_libraries_paths = {};
-        Array<StrView> linker_flags = {};
-        Array<StrView> custom_flags = {};
-        Array<StrView> custom_arguments = {};
-        Array<StrView> defines = {};
-        StrView        output_name = {"a", 1, true, false};
-        StrView        _output_folder = {".build", 6, true, false};
-        bool           _build_started = false;
-        bool           output_contains_ext = false;
-        bool           incremental_build = true;
-        u32            max_concurrent_processes = 0;
-        StrView        _custom_compiler = "";
-        bool           is_cpp = true;
+        Array<NullStrView> source_paths = {};
+        Array<NullStrView> source_files = {};
+        Array<NullStrView> source_files_output = {};
+        Array<StrView>    link_libraries = {};
+        Array<StrView>    link_libraries_paths = {};
+        Array<StrView>    linker_flags = {};
+        Array<StrView>    custom_flags = {};
+        Array<StrView>    custom_arguments = {};
+        Array<StrView>    defines = {};
+        NullStrView        output_name = {"a", 1, true, false};
+        NullStrView        _output_folder = {".build", 6, true, false};
+        bool              _build_started = false;
+        bool              output_contains_ext = false;
+        bool              incremental_build = true;
+        u32               max_concurrent_processes = 0;
+        NullStrView        _custom_compiler = "";
+        bool              is_cpp = true;
     };
 
     struct FileTime
@@ -373,10 +379,10 @@ namespace Sl
 
     struct FileEntry
     {
-        StrView name; // String allocated by global allocator
+        NullStrView name; // String allocated by global allocator
         FileType type;
 
-        FileEntry(StrView name, FileType type = FileType::NORMAL)
+        FileEntry(NullStrView name, FileType type = FileType::NORMAL)
             : name(name), type(type)
         {}
 
@@ -474,12 +480,13 @@ namespace Sl
         if (!force && !utf16_str.contains_non_ascii_char()) return utf16_str.data;
 
         s32 utf8Len = WideCharToMultiByte(CP_UTF8, 0, EZBUILD_WIDEN(utf16_str.data), -1, NULL, 0, NULL, NULL);
-        if (utf8Len == 0) {
+        if (utf8Len <= 0) {
             log_error("Conversion failed for UTF-16 string\n");
             return nullptr;
         }
 
-        auto* utf8_str_out = (char*)get_global_allocator()->allocate(utf8Len);
+        const usize utf8_size = (usize)utf8Len;
+        auto* utf8_str_out = (char*)get_global_allocator()->allocate(utf8_size);
         if (WideCharToMultiByte(CP_UTF8, 0, EZBUILD_WIDEN(utf16_str.data), -1, utf8_str_out, utf8Len, NULL, NULL) == 0) {
             log_error("Conversion failed for UTF-16 string\n");
             return nullptr;
@@ -491,37 +498,36 @@ namespace Sl
     #endif
     }
 
-    inline static StrView utf8_to_utf16_windows(const char* ansi_str)
+    inline static NullStrView utf8_to_utf16_windows(const char* ansi_str)
     {
-        if (ansi_str == nullptr) return {nullptr, 0};
+        if (ansi_str == nullptr) return NullStrView{nullptr, 0};
     #if defined(_WIN32)
         s32 wideLen = MultiByteToWideChar(CP_UTF8, 0, ansi_str, -1, NULL, 0);
-        if (wideLen == 0) {
+        if (wideLen <= 0) {
             log_error("Conversion failed for string: \"%s\"\n", ansi_str);
-            return {nullptr, 0};
+            return NullStrView{nullptr, 0};
         }
 
-        const auto new_size = (sizeof(wchar_t)) * wideLen;
+        const usize new_size = (usize)wideLen * sizeof(wchar_t);
         auto* wide_str_out = (wchar_t*) get_global_allocator()->allocate(new_size);
         if (MultiByteToWideChar(CP_UTF8, 0, ansi_str, -1, wide_str_out, wideLen) == 0) {
             log_error("Conversion failed for string: \"%s\"\n", ansi_str);
-            return {nullptr, 0};
+            return NullStrView{nullptr, 0};
         }
-        return StrView((const char*)wide_str_out, new_size, true, true);
+        return NullStrView((const char*)wide_str_out, new_size, true, true);
     #else
-        return StrView(ansi_str);
+        return NullStrView(ansi_str);
     #endif
     }
 
-    static const char* normalize_path(StrBuilder& builder, StrView path, bool& is_wide, bool force_wide = false)
+    static const char* normalize_path(StrBuilder& builder, NullStrView path, bool& is_wide, bool force_wide = false)
     {
         const char* terminated_path;
         if (path.is_null_terminated) {
             terminated_path = path.data;
         } else {
             builder.append(path.data, path.size);
-            builder.append_null();
-            terminated_path = builder.data();
+            terminated_path = builder.to_null_string_view(path.is_wide).data;
         }
 
         #ifdef _WIN32
@@ -552,7 +558,7 @@ namespace Sl
         return a;
     }
 
-    bool is_file_exists(StrView file)
+    bool is_file_exists(NullStrView file)
     {
         if (file.size == 0 || !file.data) return false;
 
@@ -563,7 +569,7 @@ namespace Sl
 
         return close_file(file_handle);
     }
-    bool rename_file(StrView from, StrView to)
+    bool rename_file(NullStrView from, NullStrView to)
     {
         if (from.size == 0 || to.size == 0) return false;
         bool result = false;
@@ -640,7 +646,7 @@ namespace Sl
         #if defined(_WIN32)
             LARGE_INTEGER size = {};
             result = GetFileSizeEx(file_handle, &size);
-            file_size_out = size.QuadPart;
+            file_size_out = size.QuadPart < 0 ? 0 : (usize)size.QuadPart;
         #else
             struct stat st;
             if (fstat(file_handle, &st) != 0) {
@@ -656,7 +662,7 @@ namespace Sl
         }
         return result;
     }
-    bool write_to_file(StrView file, const char* data, usize size)
+    bool write_to_file(NullStrView file, const char* data, usize size)
     {
         bool result = true;
         FileHandle file_handle = INVALID_FILE_HANDLE;
@@ -679,12 +685,12 @@ namespace Sl
             write_size = size - total_written;
             if (write_size > 8192) write_size = 8192;
             auto* current_data_ptr = data + total_written;
-            if (WriteFile(file_handle, current_data_ptr, write_size, &written_bytes, NULL)) {
+            if (WriteFile(file_handle, current_data_ptr, (DWORD)write_size, &written_bytes, NULL)) {
                 bool result = true;
                 while (written_bytes == 0 && write_size > 0) {
                     // This means we need to retry, because write_size is too big
                     write_size /= 2;
-                    result = WriteFile(file_handle, current_data_ptr, write_size, &written_bytes, NULL);
+                    result = WriteFile(file_handle, current_data_ptr, (DWORD)write_size, &written_bytes, NULL);
                     if (!result) break;
                 }
                 if (!result || written_bytes == 0) {
@@ -730,7 +736,7 @@ namespace Sl
     #endif // !_WIN32
         return true;
     }
-    bool create_file(StrView file, FileHandle& handle_out, bool return_error_if_file_exist, FlagsFile flags)
+    bool create_file(NullStrView file, FileHandle& handle_out, bool return_error_if_file_exist, FlagsFile flags)
     {
         if (file.size == 0) return false;
 
@@ -808,7 +814,7 @@ namespace Sl
         }
         return true;
     }
-    bool delete_file(StrView file)
+    bool delete_file(NullStrView file)
     {
         if (file.size == 0 || !file.data) return false;
 
@@ -854,7 +860,7 @@ namespace Sl
     #endif // _WIN32
         return true;
     }
-    bool open_file(StrView file, FileHandle& handle_out, FlagsFile flags)
+    bool open_file(NullStrView file, FileHandle& handle_out, FlagsFile flags)
     {
         if (file.size == 0) return false;
 
@@ -926,7 +932,7 @@ namespace Sl
         #endif // _WIN32
         return true;
     }
-    bool create_folder(StrView folder, bool return_error_if_folder_exist)
+    bool create_folder(NullStrView folder, bool return_error_if_folder_exist)
     {
         if (folder.size == 0) return false;
 
@@ -969,7 +975,7 @@ namespace Sl
         return result;
     }
 
-    bool create_folders(StrView folder, bool return_error_if_any_folder_exist)
+    bool create_folders(NullStrView folder, bool return_error_if_any_folder_exist)
     {
         folder.trim_right_char('/');
         folder.trim_right_char('\\');
@@ -977,11 +983,11 @@ namespace Sl
 
         usize separator = folder.find_last('/');
         usize backslash = folder.find_last('\\');
-        if (backslash != StrView::INVALID_INDEX && (separator == StrView::INVALID_INDEX || backslash > separator))
+        if (backslash != NullStrView::INVALID_INDEX && (separator == NullStrView::INVALID_INDEX || backslash > separator))
             separator = backslash;
 
-        if (separator != StrView::INVALID_INDEX && separator > 0) {
-            StrView parent = folder;
+        if (separator != NullStrView::INVALID_INDEX && separator > 0) {
+            NullStrView parent = folder;
             parent.size = separator;
             parent.is_null_terminated = false;
             if (!create_folders(parent, return_error_if_any_folder_exist))
@@ -990,7 +996,7 @@ namespace Sl
 
         return create_folder(folder, return_error_if_any_folder_exist);
     }
-    bool delete_folder(StrView folder)
+    bool delete_folder(NullStrView folder)
     {
         if (folder.size == 0) return false;
 
@@ -1014,7 +1020,20 @@ namespace Sl
         if (!result) report_error("Could not delete folder \"%s\"", error_string(folder_path, is_wide));
         return result;
     }
-    bool read_folder(StrView folder_path, Array<FileEntry>& files_out)
+
+
+    static const char* duplicate_path(Allocator& allocator, const void* data, usize size, bool is_wide) noexcept
+    {
+        if (data == nullptr) return nullptr;
+        const usize term_bytes = is_wide ? sizeof(wchar_t) : sizeof(char);
+        auto* out = (char*)allocator.allocate(size + term_bytes);
+        if (out == nullptr) return nullptr;
+        memory_copy(out, size, data, size);
+        memory_zero(out + size, term_bytes);
+        return out;
+    }
+
+    bool read_folder(NullStrView folder_path, Array<FileEntry>& files_out)
     {
         if (folder_path.size == 0 || !folder_path.data) return false;
 
@@ -1027,18 +1046,17 @@ namespace Sl
         usize path_size = is_wide ? memory_wstrlen(EZBUILD_WIDEN(file_path)) : memory_strlen(file_path);
         folder_path_terminated.append(file_path, path_size);
 
-        if (!folder_path.ends_with("/*") && !folder_path.ends_with(L"/*")) {
-            if (folder_path.ends_with("/") || folder_path.ends_with(L"/")) {
-                if (is_wide) folder_path_terminated.append(L"*");
+        if (!folder_path.ends_with("/*") && !folder_path.ends_with(EZ_WIDE_BYTES(L"/*"))) {
+            if (folder_path.ends_with("/") || folder_path.ends_with(EZ_WIDE_BYTES(L"/"))) {
+                if (is_wide) folder_path_terminated.append(EZ_WIDE_BYTES(L"*"));
                 else folder_path_terminated.append("*");
             }
             else {
-                if (is_wide) folder_path_terminated.append(L"/*");
+                if (is_wide) folder_path_terminated.append(EZ_WIDE_BYTES(L"/*"));
                 else folder_path_terminated.append("/*");
             }
         }
-        folder_path_terminated.append_null(false);
-        if (is_wide) folder_path_terminated.append_null(false);
+        const auto folder_path_view = folder_path_terminated.to_null_string_view(is_wide);
 
         WIN32_FIND_DATAA data = {};
         WIN32_FIND_DATAW dataw = {};
@@ -1047,11 +1065,11 @@ namespace Sl
         HANDLE hFind = INVALID_HANDLE_VALUE;
         if (is_wide) {
             attributes = &dataw.dwFileAttributes;
-            hFind = FindFirstFileW(EZBUILD_WIDEN(folder_path_terminated.data()), &dataw);
+            hFind = FindFirstFileW(EZBUILD_WIDEN(folder_path_view.data), &dataw);
             cFileName = (const char*)dataw.cFileName;
         } else {
             attributes = &data.dwFileAttributes;
-            hFind = FindFirstFileA(folder_path_terminated.data(), &data);
+            hFind = FindFirstFileA(folder_path_view.data, &data);
             cFileName = data.cFileName;
         }
 
@@ -1072,8 +1090,11 @@ namespace Sl
                 if (*attributes & FILE_ATTRIBUTE_REPARSE_POINT) type = FileType::SYMLINK;
                 else if (*attributes & FILE_ATTRIBUTE_DIRECTORY) type = FileType::DIRECTORY;
                 else if (*attributes & FILE_ATTRIBUTE_DEVICE) type = FileType::OTHER;
-                if (!ignore)
-                    files_out.push(StrView{(const char*)memory_duplicate(*get_global_allocator(), cFileName, file_size), file_size, true, is_wide}, type);
+                if (!ignore) {
+                    const char* name = duplicate_path(*get_global_allocator(), cFileName, file_size, is_wide);
+                    if (name == nullptr) return false;
+                    files_out.push(FileEntry(NullStrView{name, file_size, true, is_wide}, type));
+                }
                 if (is_wide)
                     result = FindNextFileW(hFind, &dataw);
                 else
@@ -1084,7 +1105,7 @@ namespace Sl
         if (hFind != INVALID_HANDLE_VALUE)
             FindClose(hFind);
         else {
-            report_error("Could not read folder \"%s\"", error_string(folder_path_terminated.to_string_view(true), is_wide));
+            report_error("Could not read folder \"%s\"", error_string(folder_path_view, is_wide));
             return false;
         }
         return true;
@@ -1117,10 +1138,10 @@ namespace Sl
             if (!folder_path.ends_with("/") && !entry_name.starts_with("/"))
                 full_path.append("/");
             full_path.append(entry_name);
-            full_path.append_null(false);
+            const auto full_path_view = full_path.to_null_string_view();
 
             struct stat st;
-            if (lstat(full_path.data(), &st) == 0) {
+            if (lstat(full_path_view.data, &st) == 0) {
                 FileType type = FileType::NORMAL;
                 if (S_ISDIR(st.st_mode)) {
                     type = FileType::DIRECTORY;
@@ -1130,18 +1151,21 @@ namespace Sl
                     type = FileType::OTHER;
                 }
 
-                auto file_name_ptr = full_path.data() + folder_path.size + (folder_path.ends_with("/") ? 0 : 1);
-                auto* file_name = memory_duplicate(*get_global_allocator(), file_name_ptr, entry_name.size);
-                files_out.push(FileEntry(StrView{(const char*)file_name, entry_name.size}, type));
+                auto file_name_ptr = full_path_view.data + folder_path.size + (folder_path.ends_with("/") ? 0 : 1);
+                auto* file_name = duplicate_path(*get_global_allocator(), file_name_ptr, entry_name.size, false);
+                if (file_name == nullptr) {
+                    success = false;
+                } else {
+                    files_out.push(FileEntry(NullStrView{file_name, entry_name.size, true, false}, type));
+                }
             } else {
                 // Failed to stat, treat as normal file
-                StrView file_name = {
-                    (const char*)memory_duplicate(*get_global_allocator(), entry->d_name, entry_name.size),
-                    entry_name.size,
-                    true,
-                    false
-                };
-                files_out.push(file_name, FileType::NORMAL);
+                auto* file_name = duplicate_path(*get_global_allocator(), entry->d_name, entry_name.size, false);
+                if (file_name == nullptr) {
+                    success = false;
+                } else {
+                    files_out.push(FileEntry(NullStrView{file_name, entry_name.size, true, false}, FileType::NORMAL));
+                }
             }
 
             full_path.cleanup();
@@ -1293,7 +1317,7 @@ namespace Sl
 
         return true;
     }
-    bool read_entire_file(StrView file_path, StrBuilder& buffer)
+    bool read_entire_file(NullStrView file_path, StrBuilder& buffer)
     {
         FileHandle file_handle = INVALID_FILE_HANDLE;
         if (!open_file(file_path, file_handle)) return false;
@@ -1302,7 +1326,7 @@ namespace Sl
         close_file(file_handle);
         return result;
     }
-    Result file_needs_rebuilt(StrView file, LocalArray<StrView>& dependency_files)
+    Result file_needs_rebuilt(NullStrView file, LocalArray<NullStrView>& dependency_files)
     {
         Result result = Result::SL_FALSE;
         FileHandle h;
@@ -1433,7 +1457,7 @@ namespace Sl
         }
 
         DWORD status = WaitForMultipleObjects(proc_count, handles, FALSE, INFINITE);
-        if (status < WAIT_OBJECT_0 || status >= WAIT_OBJECT_0 + proc_count) {
+        if (status >= WAIT_OBJECT_0 + proc_count) {
             report_error("Could not wait on child processes");
             return false;
         }
@@ -1762,6 +1786,7 @@ namespace Sl
                     push("O3");
                 break;
             case FlagsOptimization::NONE:
+            case FlagsOptimization::EnumSize:
             default: UNREACHABLE("FlagsOptimization");
         }
     }
@@ -1815,12 +1840,13 @@ namespace Sl
                     push("-Wextra", "-Wpedantic");
                 break;
             }
-            case FlagsWarning::NONE: break;
+            case FlagsWarning::NONE:
+            case FlagsWarning::EnumSize: break;
             default: UNREACHABLE("FlagsWarning");
         }
     }
 
-    void Cmd::push_flag_std(FlagsSTD std, bool is_cpp, FlagsCompiler compiler)
+    void Cmd::push_flag_std(FlagsSTD std, bool cpp, FlagsCompiler compiler)
     {
         check_start_build();
         if (std == FlagsSTD::NONE)
@@ -1831,7 +1857,7 @@ namespace Sl
         else
             append("-std=");
 
-        if (is_cpp)
+        if (cpp)
         {
             switch(std) {
                 case FlagsSTD::C99:
@@ -1859,6 +1885,7 @@ namespace Sl
                     push("c++2c");
                     break;
                 case FlagsSTD::NONE:
+                case FlagsSTD::EnumSize:
                 default: UNREACHABLE("FlagsSTD");
             }
         }
@@ -1881,6 +1908,7 @@ namespace Sl
                     push("c2x");
                     break;
                 case FlagsSTD::NONE:
+                case FlagsSTD::EnumSize:
                 default: UNREACHABLE("FlagsSTD");
             }
         }
@@ -1900,16 +1928,16 @@ namespace Sl
         return get_compiler();
     }
 
-    StrView Cmd::get_effective_compiler_name()
+    NullStrView Cmd::get_effective_compiler_name()
     {
         if (_custom_compiler.size > 0)
             return _custom_compiler;
-        return StrView(get_compiler_name(get_effective_compiler(), is_cpp));
+        return NullStrView(get_compiler_name(get_effective_compiler(), is_cpp));
     }
 
     bool Cmd::check_compiler_available()
     {
-        const StrView compiler_name = get_effective_compiler_name();
+        const NullStrView compiler_name = get_effective_compiler_name();
         bool available = false;
         {
             ScopedLogger _(logger_muted);
@@ -1931,7 +1959,7 @@ namespace Sl
         }
     }
 
-    void Cmd::start_build(ExecutableOptions opt, StrView custom_compiler)
+    void Cmd::start_build(ExecutableOptions opt, NullStrView custom_compiler)
     {
         if (_build_started) {
             log_error("You can only call start_build() once\n");
@@ -1973,7 +2001,7 @@ namespace Sl
             add_include_path(paths[i]);
     }
 
-    bool Cmd::include_sources_from_folder(StrView folder_path, bool recursive, bool (*filter)(StrView name))
+    bool Cmd::include_sources_from_folder(NullStrView folder_path, bool recursive, bool (*filter)(NullStrView name))
     {
         Array<FileEntry> files(get_global_allocator());
         if (!read_folder(folder_path, files))
@@ -1987,8 +2015,7 @@ namespace Sl
                 if (!folder_path.ends_with("/") && !name.starts_with("/"))
                     sub_path.append('/');
                 sub_path.append(name);
-                sub_path.append_null(false);
-                include_sources_from_folder(sub_path.to_string_view(true, name.is_wide || folder_path.is_wide), true, filter);
+                include_sources_from_folder(sub_path.to_null_string_view(), true, filter);
                 continue;
             }
             bool include = filter ? filter(name) : (name.ends_with(".cpp") || name.ends_with(".c"));
@@ -1998,8 +2025,7 @@ namespace Sl
                 if (!folder_path.ends_with("/") && !name.starts_with("/"))
                     full_path.append('/');
                 full_path.append(name);
-                full_path.append_null(false);
-                add_source_file(full_path.to_string_view(true, name.is_wide || folder_path.is_wide));
+                add_source_file(full_path.to_null_string_view());
             }
         }
         return true;
@@ -2036,7 +2062,7 @@ namespace Sl
             add_define(defines_list[i]);
     }
 
-    void Cmd::add_source_file(StrView file)
+    void Cmd::add_source_file(NullStrView file)
     {
         source_files.push(file);
         const usize dot_index = file.find_last('.');
@@ -2045,11 +2071,10 @@ namespace Sl
         StrBuilder source_output(get_global_allocator());
         source_output.append(file);
         source_output.append(".obj");
-        source_output.append_null(false);
-        source_files_output.push(source_output.to_string_view(true));
+        source_files_output.push(source_output.to_null_string_view());
     }
 
-    void Cmd::add_source_files(const StrView* files, usize count)
+    void Cmd::add_source_files(const NullStrView* files, usize count)
     {
         for (usize i = 0; i < count; i++)
             add_source_file(files[i]);
@@ -2141,15 +2166,15 @@ namespace Sl
         if (linker_flags.count() > 0) append(' ');
     }
 
-    void Cmd::output_folder(StrView folder)
+    void Cmd::output_folder(NullStrView folder)
     {
         folder.trim_right_char('/');
         folder.trim_right_char('\\');
-        if (folder.size == 0) folder = {".build", 6, true, false};
+        if (folder.size == 0) folder = NullStrView{".build", 6, true, false};
         _output_folder = folder;
     }
 
-    void Cmd::output_file(StrView file, bool contains_ext)
+    void Cmd::output_file(NullStrView file, bool contains_ext)
     {
         output_name = file;
         output_contains_ext = contains_ext;
@@ -2184,11 +2209,12 @@ namespace Sl
         return false;
     }
 
-    bool read_dependencies(StrView depency_path, Array<StrView>& depencies_out, StrView output_folder, StrView custom_compiler)
+    bool read_dependencies(NullStrView depency_path, Array<NullStrView>& depencies_out, NullStrView output_folder, NullStrView custom_compiler)
     {
-        auto cpp_index = depency_path.find_last(".cpp");
+        const bool path_is_wide = output_folder.is_wide || depency_path.is_wide;
+        auto cpp_index = depency_path.is_wide ? depency_path.find_last(EZ_WIDE_BYTES(L".cpp")) : depency_path.find_last(".cpp");
         if (cpp_index == StrView::INVALID_INDEX) {
-            cpp_index = depency_path.find_last(".c");
+            cpp_index = depency_path.is_wide ? depency_path.find_last(EZ_WIDE_BYTES(L".c")) : depency_path.find_last(".c");
             if (cpp_index == StrView::INVALID_INDEX) return false;
         }
         depency_path.chop_right(depency_path.size - cpp_index);
@@ -2202,13 +2228,13 @@ namespace Sl
         new_depency_path.append(depency_path);
         auto compiler = custom_compiler.size > 0 ? get_compiler_from_name(custom_compiler) : get_compiler();
         if (compiler != FlagsCompiler::MSVC) {
-            new_depency_path.append(".d");
-            new_depency_path.append_null(false);
-            if (!open_file(new_depency_path.to_string_view(true), depency)) return false;
+            if (path_is_wide) new_depency_path.append(EZ_WIDE_BYTES(L".d"));
+            else new_depency_path.append(".d");
+            if (!open_file(new_depency_path.to_null_string_view(path_is_wide), depency)) return false;
         } else {
-            new_depency_path.append("_cl.d");
-            new_depency_path.append_null(false);
-            if (!open_file(new_depency_path.to_string_view(true), depency)) return false;
+            if (path_is_wide) new_depency_path.append(EZ_WIDE_BYTES(L"_cl.d"));
+            else new_depency_path.append("_cl.d");
+            if (!open_file(new_depency_path.to_null_string_view(path_is_wide), depency)) return false;
         }
         // return true;
         StrBuilder buffer(get_global_allocator());
@@ -2255,7 +2281,7 @@ namespace Sl
                 usize dep_start = depencies_buffer.count();
                 depencies_buffer.append(depency_view);
                 depencies_buffer.append_null(true);
-                depencies_out.push(StrView(depencies_buffer.data() + dep_start, depency_view.size, true, false));
+                depencies_out.push(NullStrView(depencies_buffer.data() + dep_start, depency_view.size, true, false));
             }
             return depencies_buffer.count() > 0 || view.size > 0;
         } else {
@@ -2310,7 +2336,7 @@ namespace Sl
                         skip_first = false;
                     } else {
                         depencies_buffer.append_null(true);
-                        depencies_out.push(StrView(depencies_buffer.data() + token_start, token_size, true, false));
+                        depencies_out.push(NullStrView(depencies_buffer.data() + token_start, token_size, true, false));
                     }
                 }
             }
@@ -2318,7 +2344,7 @@ namespace Sl
         return true;
     }
 
-    static bool get_file_time_from_path(StrView file, FileTimeUnit& time_out)
+    static bool get_file_time_from_path(NullStrView file, FileTimeUnit& time_out)
     {
         if (file.size == 0 || !file.data) return false;
 
@@ -2345,7 +2371,7 @@ namespace Sl
     #endif // !_WIN32
     }
 
-    static bool compare_file_time_with_provided(StrView file, FileTimeUnit provided, s32& result_out, HashMap<StrView, FileTimeUnit, StrView::hash>* cache = nullptr)
+    static bool compare_file_time_with_provided(NullStrView file, FileTimeUnit provided, s32& result_out, HashMap<StrView, FileTimeUnit, StrView::hash>* cache = nullptr)
     {
         if (cache) {
             if (auto* time = cache->get(file)) {
@@ -2362,7 +2388,7 @@ namespace Sl
         return true;
     }
 
-    Result file_needs_rebuilt_cpp(StrView obj, StrView src_file, StrView output_folder, StrView custom_compiler, HashMap<StrView, FileTimeUnit, StrView::hash>* memoization)
+    Result file_needs_rebuilt_cpp(NullStrView obj, NullStrView src_file, NullStrView output_folder, NullStrView custom_compiler, HashMap<StrView, FileTimeUnit, StrView::hash>* memoization)
     {
         ASSERT(obj.data != nullptr && obj.size > 0, "Provide correct object file path");
         ASSERT(src_file.data != nullptr && src_file.size > 0, "Provide correct source file path");
@@ -2379,7 +2405,7 @@ namespace Sl
         if (compare < 0)
             return Result::SL_TRUE;
 
-        Array<StrView> deps(get_global_allocator());
+        Array<NullStrView> deps(get_global_allocator());
         if (!read_dependencies(src_file, deps, output_folder, custom_compiler)) return Result::SL_ERROR;
 
         StrBuilder escaped_dependency(get_global_allocator());
@@ -2387,38 +2413,37 @@ namespace Sl
             escaped_dependency.clear();
             do {
                 auto index = dependency.find_first("\\ ");
-                if (index == StrView::INVALID_INDEX) {
+                if (index == NullStrView::INVALID_INDEX) {
                     escaped_dependency.append(dependency.chop_left(dependency.size));
-                    escaped_dependency.append_null(false);
                     break;
                 }
                 escaped_dependency.append(dependency.chop_left(index));
                 escaped_dependency.append(' ');
                 dependency.chop_left(2);
             } while(true);
-            auto dependency_view = escaped_dependency.to_string_view(true);
-            s32 compare;
-            if (!compare_file_time_with_provided(dependency_view, obj_time, compare, memoization))
+            auto dependency_view = escaped_dependency.to_null_string_view(src_file.is_wide);
+            s32 dependency_compare;
+            if (!compare_file_time_with_provided(dependency_view, obj_time, dependency_compare, memoization))
                 return Result::SL_TRUE;
-            if (compare < 0)
+            if (dependency_compare < 0)
                 return Result::SL_TRUE;
         }
         return Result::SL_FALSE;
     }
 
-    static StrView strip_cpp_postfix(StrView file)
+    static NullStrView strip_cpp_postfix(NullStrView file)
     {
-        auto cpp_index = file.find_last(".cpp");
-        if (cpp_index == StrView::INVALID_INDEX) {
-            cpp_index = file.find_last(".c");
+        auto cpp_index = file.is_wide ? file.find_last(EZ_WIDE_BYTES(L".cpp")) : file.find_last(".cpp");
+        if (cpp_index == NullStrView::INVALID_INDEX) {
+            cpp_index = file.is_wide ? file.find_last(EZ_WIDE_BYTES(L".c")) : file.find_last(".c");
         }
-        if (cpp_index != StrView::INVALID_INDEX) {
+        if (cpp_index != NullStrView::INVALID_INDEX) {
             file.chop_right(file.size - cpp_index);
         }
         return file;
     }
 
-    void Cmd::build_tree_of_folders(StrView file)
+    void Cmd::build_tree_of_folders(NullStrView file)
     {
         LocalArray<StrView> folders(get_global_allocator());
         usize start = 0;
@@ -2438,8 +2463,7 @@ namespace Sl
             auto folder = folders[i];
             tree.append('/');
             tree.append(folder);
-            tree.append_null(false);
-            create_folders(tree.to_string_view(true));
+            create_folders(tree.to_null_string_view());
         }
     }
 
@@ -2448,8 +2472,7 @@ namespace Sl
         StrBuilder path_builder(get_global_allocator());
         path_builder.append(_output_folder);
         path_builder.append("/ezbuild_info.txt");
-        path_builder.append_null(false);
-        const auto info_path = path_builder.to_string_view(true);
+        const auto info_path = path_builder.to_null_string_view();
 
         StrBuilder content(get_global_allocator());
         {
@@ -2463,7 +2486,7 @@ namespace Sl
         if (line_end == StrView::INVALID_INDEX) line_end = content_view.size;
         const StrView saved_compiler(content_view.data, line_end);
 
-        const StrView compiler_name = get_effective_compiler_name();
+        const NullStrView compiler_name = get_effective_compiler_name();
         if (saved_compiler == compiler_name)
             return true;
 
@@ -2476,23 +2499,24 @@ namespace Sl
     void Cmd::save_build_info()
     {
         StrBuilder path_builder(get_global_allocator());
+        const bool info_is_wide = _output_folder.is_wide;
         path_builder.append(_output_folder);
-        path_builder.append("/ezbuild_info.txt");
-        path_builder.append_null(false);
-        const auto info_path = path_builder.to_string_view(true);
+        if (info_is_wide) path_builder.append(EZ_WIDE_BYTES(L"/ezbuild_info.txt"));
+        else path_builder.append("/ezbuild_info.txt");
+        const auto info_path = path_builder.to_null_string_view(info_is_wide);
 
-        const StrView compiler_name = get_effective_compiler_name();
+        const NullStrView compiler_name = get_effective_compiler_name();
         StrBuilder content(get_global_allocator());
         content.append(compiler_name.data, compiler_name.size);
         content.append('\n');
         content.append_null(false);
-        const auto content_view = content.to_string_view(true);
+        const auto content_view = content.to_string_view();
 
         if (!write_to_file(info_path, content_view.data, content_view.size))
             log_warning("Could not save build info file: " SV_FORMAT "\n", SV_ARG(info_path));
     }
 
-    void Cmd::clean_output_folder(StrView folder)
+    void Cmd::clean_output_folder(NullStrView folder)
     {
         ScopedLogger _(logger_muted);
 
@@ -2504,10 +2528,10 @@ namespace Sl
         for (auto& entry : files) {
             path_builder.clear();
             path_builder.append(folder);
-            path_builder.append('/');
+            if (folder.is_wide) path_builder.append(EZ_WIDE_BYTES(L"/"));
+            else path_builder.append('/');
             path_builder.append(entry.name);
-            path_builder.append_null(false);
-            const auto entry_path = path_builder.to_string_view(true);
+            const auto entry_path = path_builder.to_null_string_view(entry.name.is_wide || folder.is_wide);
 
             if (entry.type == FileType::DIRECTORY) {
                 clean_output_folder(entry_path);
@@ -2550,12 +2574,11 @@ namespace Sl
                 output_full_name.append(output_name.data, output_name.size);
                 #if defined(_WIN32)
                     if (!output_contains_ext) {
-                        output_full_name.append(".exe");
+                        if (output_name.is_wide) output_full_name.append(EZ_WIDE_BYTES(L".exe"));
+                        else output_full_name.append(".exe");
                     }
                 #endif // !_WIN32
-                output_full_name.append_null(false);
-
-                if (!is_file_exists(output_full_name.to_string_view(true)))
+                if (!is_file_exists(output_full_name.to_null_string_view(output_name.is_wide)))
                     force_rebuilt = true;
             }
 
@@ -2571,16 +2594,20 @@ namespace Sl
             for (auto& file : source_files) {
                 // Create dependency
                 build_tree_of_folders(file);
+                const bool obj_is_wide = _output_folder.is_wide || file.is_wide;
                 output_file_object.clear();
                 output_file_object.append(_output_folder);
-                output_file_object.append('/');
+                if (obj_is_wide) output_file_object.append(EZ_WIDE_BYTES(L"/"));
+                else output_file_object.append('/');
                 output_file_object.append(strip_cpp_postfix(file));
-                if (compiler == FlagsCompiler::MSVC)
-                    output_file_object.append("_cl.d");
-                else
-                    output_file_object.append(".d");
-                output_file_object.append_null(false);
-                const auto dependency_path = output_file_object.to_string_view(true);
+                if (compiler == FlagsCompiler::MSVC) {
+                    if (obj_is_wide) output_file_object.append(EZ_WIDE_BYTES(L"_cl.d"));
+                    else output_file_object.append("_cl.d");
+                } else {
+                    if (obj_is_wide) output_file_object.append(EZ_WIDE_BYTES(L".d"));
+                    else output_file_object.append(".d");
+                }
+                const auto dependency_path = output_file_object.to_null_string_view(obj_is_wide);
                 bool need_to_recreate_dependency_file = true;
                 {
                     ScopedLogger _(logger_muted);
@@ -2636,8 +2663,7 @@ namespace Sl
                 output_file_object.append('/');
                 output_file_object.append(file.data, file.size);
                 output_file_object.append(".obj");
-                output_file_object.append_null(false);
-                const auto output_file_object_path = output_file_object.to_string_view(true);
+                const auto output_file_object_path = output_file_object.to_null_string_view(obj_is_wide);
                 if (force_rebuilt || file_needs_rebuilt_cpp(output_file_object_path, file, _output_folder, _custom_compiler, &memoization) != Result::SL_FALSE)
                 {
                     if (compiler == FlagsCompiler::MSVC)
@@ -2773,14 +2799,25 @@ namespace Sl
         #endif
     }
 
-    FlagsCompiler get_compiler_from_name(StrView compiler_name)
+    FlagsCompiler get_compiler_from_name(NullStrView compiler_name)
     {
-        if (compiler_name.ends_with("cl.exe") || compiler_name == "cl")
+        if (compiler_name.ends_with("cl.exe") ||
+            (compiler_name.is_wide && compiler_name.ends_with(EZ_WIDE_BYTES(L"cl.exe"))) ||
+            compiler_name == "cl")
             return FlagsCompiler::MSVC;
-        if (compiler_name.ends_with("clang++") || compiler_name.ends_with("clang"))
+
+        if (compiler_name.ends_with("clang++") ||
+            (compiler_name.is_wide && compiler_name.ends_with(EZ_WIDE_BYTES(L"clang++"))) ||
+            compiler_name.ends_with("clang") ||
+            (compiler_name.is_wide && compiler_name.ends_with(EZ_WIDE_BYTES(L"clang"))))
             return FlagsCompiler::CLANG;
-        if (compiler_name.ends_with("g++") || compiler_name.ends_with("gcc"))
+
+        if (compiler_name.ends_with("g++") ||
+            (compiler_name.is_wide && compiler_name.ends_with(EZ_WIDE_BYTES(L"g++"))) ||
+            compiler_name.ends_with("gcc") ||
+            (compiler_name.is_wide && compiler_name.ends_with(EZ_WIDE_BYTES(L"gcc"))))
             return FlagsCompiler::GCC;
+
         return FlagsCompiler::UNKNOWN;
     }
 
@@ -2809,11 +2846,12 @@ namespace Sl
             {
                 return "cc";
             }
+            case FlagsCompiler::EnumSize:
             default: UNREACHABLE("get_compiler_name");
         }
     }
 
-    bool is_command_in_path(StrView command_name)
+    bool is_command_in_path(NullStrView command_name)
     {
         if (command_name.size == 0 || !command_name.data) return false;
 
@@ -2875,9 +2913,9 @@ namespace Sl
             else candidate_path.append(folder.data, folder.size);
             candidate_path.append("/", 1);
             candidate_path.append(command, command_size);
-            candidate_path.append_null(false);
+            auto candidate_view = candidate_path.to_null_string_view();
 
-            if (access(candidate_path.data(), X_OK) == 0) return true;
+            if (access(candidate_view.data, X_OK) == 0) return true;
         }
         return false;
     #endif // !_WIN32
@@ -2911,6 +2949,7 @@ namespace Sl
             case FlagsSystem::BSD:     return "BSD";
             case FlagsSystem::ANDROID: return "Android";
             case FlagsSystem::UNKNOWN: return "Unknown";
+            case FlagsSystem::EnumSize:
             default: UNREACHABLE("get_system_name");
         }
     }
@@ -2935,7 +2974,7 @@ namespace Sl
         } else {
             auto msgSize = FormatMessageA(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS,
                                            NULL,
-                                           error_code,
+                                           (DWORD)error_code,
                                            MAKELANGID(LANG_ENGLISH, SUBLANG_ENGLISH_US),
                                            (LPSTR) &error_msg,
                                            EZBUILD_ERROR_MESSAGE_SIZE - 1,
@@ -2960,6 +2999,7 @@ namespace Sl
             case FileType::DIRECTORY: return "Directory";
             case FileType::SYMLINK: return "Symlink";
             case FileType::OTHER: return "Other";
+            case FileType::EnumSize:
             default: return "Unknown";
         }
     }
@@ -2985,19 +3025,19 @@ namespace Sl
             }
         }
 
-        LocalArray<StrView> source_paths(get_global_allocator());
+        LocalArray<NullStrView> source_paths(get_global_allocator());
         source_paths.push(source_path);
 
-        StrView executable_name(argv[0]);
+        NullStrView executable_name(argv[0]);
 
-        StrView exe_ext = ".exe";
+        NullStrView exe_ext = ".exe";
         if (system == FlagsSystem::WINDOWS && !executable_name.ends_with(exe_ext)) {
             StrBuilder new_str(get_global_allocator());
             new_str.reserve(executable_name.size + exe_ext.size);
             new_str.append(executable_name);
             new_str.append(exe_ext);
             auto* exec = new_str.to_cstring_alloc();
-            executable_name = StrView(exec, new_str.count(), true, false);
+            executable_name = NullStrView(exec, new_str.count(), true, false);
         }
 
         va_list args;
@@ -3026,8 +3066,7 @@ namespace Sl
         StrBuilder old_binary_path_builder(get_global_allocator());
         old_binary_path_builder.append(executable_name.data, executable_name.size);
         old_binary_path_builder.append(".old");
-        old_binary_path_builder.append_null(false);
-        auto old_executable_name = old_binary_path_builder.to_string_view(true);
+        auto old_executable_name = old_binary_path_builder.to_null_string_view();
 
         if (!rename_file(executable_name, old_executable_name)) {
             exit(EXIT_FAILURE);

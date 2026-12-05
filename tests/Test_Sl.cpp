@@ -72,7 +72,7 @@ TEST(test_sl_array_push_get_operator) {
     TEST_ASSERT(sum == 10);
 
     sum = 0;
-    a.forEachIndexed([&](usize i, int v) { sum += (int)(i + v); });
+    a.forEachIndexed([&](usize i, int v) { sum += (int)i + v; });
     TEST_ASSERT(sum == 16);
 
     sum = 0;
@@ -303,13 +303,13 @@ TEST(test_sl_local_array_inline) {
     TEST_ASSERT(!a.is_heap_allocated());
     TEST_ASSERT(a.allocated_capacity() == 0);
 
-    for (int i = 0; i < SL_LOCAL_ARRAY_INIT_SIZE; ++i)
-        a.push(i);
+    for (usize i = 0; i < SL_LOCAL_ARRAY_INIT_SIZE; ++i)
+        a.push((int)i);
 
     TEST_ASSERT(a.count() == SL_LOCAL_ARRAY_INIT_SIZE);
     TEST_ASSERT(!a.is_heap_allocated());
-    for (int i = 0; i < SL_LOCAL_ARRAY_INIT_SIZE; ++i)
-        TEST_ASSERT(a[i] == i);
+    for (usize i = 0; i < SL_LOCAL_ARRAY_INIT_SIZE; ++i)
+        TEST_ASSERT(a[i] == (int)i);
 
     a.cleanup();
     return true;
@@ -324,7 +324,7 @@ TEST(test_sl_local_array_growth_to_heap) {
     TEST_ASSERT(a.is_heap_allocated());
     TEST_ASSERT(a.capacity() >= 20);
     for (int i = 0; i < 20; ++i)
-        TEST_ASSERT(a[i] == i);
+        TEST_ASSERT(a[(usize)i] == i);
     return true;
 }
 
@@ -367,7 +367,7 @@ TEST(test_sl_local_array_move_heap) {
     TEST_ASSERT(!a.is_heap_allocated());
     TEST_ASSERT(a.allocated_capacity() == 0);
     for (int i = 0; i < 20; ++i)
-        TEST_ASSERT(b[i] == i);
+        TEST_ASSERT(b[(usize)i] == i);
     return true;
 }
 
@@ -455,7 +455,7 @@ TEST(test_sl_local_array_with_allocator) {
     TEST_ASSERT(a.is_heap_allocated());
     TEST_ASSERT(a.capacity() >= 20);
     for (int i = 0; i < 20; ++i)
-        TEST_ASSERT(a[i] == i);
+        TEST_ASSERT(a[(usize)i] == i);
 
     a.cleanup();
     TEST_ASSERT(!a.is_heap_allocated());
@@ -859,7 +859,7 @@ TEST(test_sl_strbuilder_to_string_view_and_cstring) {
     StrBuilder b;
     b.append("test", 4);
 
-    StrView sv = b.to_string_view(false, false);
+    StrView sv = b.to_string_view();
     TEST_ASSERT(sv.size == 4);
     TEST_ASSERT(memory_equals(sv.data, sv.size, "test", 4));
 
@@ -869,6 +869,50 @@ TEST(test_sl_strbuilder_to_string_view_and_cstring) {
     TEST_ASSERT(c[4] == '\0');
 
     la.cleanup();
+    b.cleanup();
+    return true;
+}
+
+TEST(test_sl_strbuilder_to_null_string_view) {
+    StrBuilder b;
+    b.append("test", 4);
+
+    NullStrView from_view(StrView("test", 4));
+    TEST_ASSERT(from_view.size == 4);
+    TEST_ASSERT(!from_view.is_null_terminated);
+    TEST_ASSERT(!from_view.is_wide);
+    TEST_ASSERT(from_view.to_string_view().size == 4);
+
+    NullStrView narrow = b.to_null_string_view(false);
+    TEST_ASSERT(b.count() == 4);
+    TEST_ASSERT(narrow.size == 4);
+    TEST_ASSERT(narrow.is_null_terminated);
+    TEST_ASSERT(!narrow.is_wide);
+    TEST_ASSERT(b.data()[4] == '\0');
+
+    NullStrView narrow_no_append = b.to_null_string_view(false, false);
+    TEST_ASSERT(b.count() == 4);
+    TEST_ASSERT(narrow_no_append.size == 4);
+    TEST_ASSERT(narrow_no_append.is_null_terminated);
+    TEST_ASSERT(!narrow_no_append.is_wide);
+    TEST_ASSERT(b.data()[4] == '\0');
+
+    NullStrView wide = b.to_null_string_view(true);
+    TEST_ASSERT(b.count() == 4);
+    TEST_ASSERT(wide.size == 4);
+    TEST_ASSERT(wide.is_null_terminated);
+    TEST_ASSERT(wide.is_wide);
+    for (usize i = 0; i < sizeof(wchar_t); ++i)
+        TEST_ASSERT(b.data()[4 + i] == '\0');
+
+    NullStrView wide_no_append = b.to_null_string_view(true, false);
+    TEST_ASSERT(b.count() == 4);
+    TEST_ASSERT(wide_no_append.size == 4);
+    TEST_ASSERT(wide_no_append.is_null_terminated);
+    TEST_ASSERT(wide_no_append.is_wide);
+    for (usize i = 0; i < sizeof(wchar_t); ++i)
+        TEST_ASSERT(b.data()[4 + i] == '\0');
+
     b.cleanup();
     return true;
 }
@@ -1005,8 +1049,8 @@ TEST(test_sl_strview_non_ascii_and_at) {
 }
 
 TEST(test_sl_strview_wide) {
-    StrView w{ L"abc" };
-    TEST_ASSERT(w.is_wide != 0);
+    const wchar_t* wstr = L"abc";
+    StrView w{ (const char*)wstr, 3 * sizeof(wchar_t) };
     TEST_ASSERT(w.size == 3 * sizeof(wchar_t));
     TEST_ASSERT(w.data[0] == 'a');
     TEST_ASSERT(w.find_first(StrView{ "c", 1 }) == 2 * sizeof(wchar_t));
@@ -1506,7 +1550,7 @@ TEST(test_sl_hashmap_for_each_skips_tombstones) {
     usize sum = 0;
     map.forEach([&](int key, int value) {
         ++visits;
-        sum += key + value;
+        sum += (usize)(key + value);
     });
     TEST_ASSERT(visits == 1);
     TEST_ASSERT(sum == 11);

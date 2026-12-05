@@ -40,15 +40,18 @@ int main(int argc, char **argv)
         log("  "); log_error("Error message! %d\n", ++count);
         log("  "); log_level(LOG_TRACE, "Custom level warning %d\n", ++count);
     }
+    
+    printf("---------------\n");
 
     {
         // Or you can keep the current logger and only raise the minimum level in this scope
         ScopedLogMinLevel _(LOG_WARNING);
+        printf("Visibility logger example:\n");
 
         log_trace("You cannot see this trace message\n");
         log_info("You cannot see this info message\n");
-        log_warning("But warnings and errors are visible\n");
-        log_error("This one is visible too\n");
+        printf("  "); log_warning("But warnings and errors are visible\n");
+        printf("  "); log_error("This one is visible too\n");
     }
 
     {
