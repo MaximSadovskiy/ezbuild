@@ -398,6 +398,7 @@ namespace Sl
         {}
 
         bool wait();
+        bool is_finished();
     };
 
     struct Processes : Array<Process>
@@ -406,6 +407,8 @@ namespace Sl
             wait_all();
         }
         bool wait_all(bool clear_array = true);
+        bool reap_finished();
+        bool wait_any();
     };
 
     struct SystemInfo
@@ -437,10 +440,12 @@ namespace Sl
     #else
         long phys_pages           = sysconf(_SC_PHYS_PAGES);
         long avphys_pages         = sysconf(_SC_AVPHYS_PAGES);
-        info.number_of_processors = sysconf(_SC_NPROCESSORS_ONLN);
-        info.page_size            = sysconf(_SC_PAGESIZE);
-        info.total_memory         = phys_pages > 0 ? (usize)phys_pages * info.page_size : 0;
-        info.available_memory     = avphys_pages > 0 ? (usize)avphys_pages * info.page_size : 0;
+        long processors           = sysconf(_SC_NPROCESSORS_ONLN);
+        long page_size            = sysconf(_SC_PAGESIZE);
+        info.number_of_processors = processors > 0 ? (usize)processors : 1;
+        info.page_size            = page_size > 0 ? (usize)page_size : 0;
+        info.total_memory         = phys_pages > 0 && page_size > 0 ? (usize)phys_pages * (usize)page_size : 0;
+        info.available_memory     = avphys_pages > 0 && page_size > 0 ? (usize)avphys_pages * (usize)page_size : 0;
     #endif // !_WIN32
         return info;
     }
@@ -1336,6 +1341,157 @@ namespace Sl
         }
         if (clear_array) clear();
         return success;
+    }
+
+    bool Process::is_finished()
+    {
+        if (done)
+            return true;
+        if (id == INVALID_PROCESS) {
+            done = true;
+            error_happened = true;
+            return true;
+        }
+
+    #if defined(_WIN32)
+        DWORD status = WaitForSingleObject(id, 0);
+        if (status == WAIT_TIMEOUT)
+            return false;
+        if (status == WAIT_OBJECT_0)
+            return true;
+
+        report_error("Could not check process 0x%p", id);
+        done = true;
+        error_happened = true;
+        return true;
+    #else
+        int status = 0;
+        pid_t result = waitpid(id, &status, WNOHANG);
+        if (result == 0)
+            return false;
+        if (result < 0) {
+            report_error("Could not check process %d", id);
+            done = true;
+            error_happened = true;
+            return true;
+        }
+
+        bool ok = true;
+        if (WIFEXITED(status)) {
+            int exit_code = WEXITSTATUS(status);
+            if (exit_code != 0) {
+                log_error("Process %d exited with code %d\n", id, exit_code);
+                ok = false;
+            }
+        } else if (WIFSIGNALED(status)) {
+            log_error("Command process was terminated by signal %d\n", WTERMSIG(status));
+            ok = false;
+        }
+
+        done = true;
+        if (!ok)
+            error_happened = true;
+        return true;
+    #endif
+    }
+
+    bool Processes::reap_finished()
+    {
+        bool success = true;
+        usize i = 0;
+        while (i < count()) {
+            if (get_unsafe(i).is_finished()) {
+                success &= get_unsafe(i).wait();
+                remove_unordered(i);
+            } else {
+                ++i;
+            }
+        }
+        return success;
+    }
+
+    bool Processes::wait_any()
+    {
+        if (!reap_finished())
+            return false;
+        if (count() == 0)
+            return true;
+
+    #if defined(_WIN32)
+        #ifndef MAXIMUM_WAIT_OBJECTS
+            #define MAXIMUM_WAIT_OBJECTS 64
+        #endif // !MAXIMUM_WAIT_OBJECTS
+
+        const usize max_wait_objects = MAXIMUM_WAIT_OBJECTS;
+        if (count() > max_wait_objects)
+            return wait_all();
+
+        HANDLE handles[MAXIMUM_WAIT_OBJECTS];
+        const DWORD proc_count = (DWORD)count();
+        for (usize i = 0; i < (usize)proc_count; ++i) {
+            handles[i] = get_unsafe(i).id;
+        }
+
+        DWORD status = WaitForMultipleObjects(proc_count, handles, FALSE, INFINITE);
+        if (status < WAIT_OBJECT_0 || status >= WAIT_OBJECT_0 + proc_count) {
+            report_error("Could not wait on child processes");
+            return false;
+        }
+
+        usize index = (usize)(status - WAIT_OBJECT_0);
+        bool ok = get_unsafe(index).wait();
+        remove_unordered(index);
+        return ok;
+    #else
+        int status = 0;
+        pid_t pid;
+        do {
+            pid = waitpid((pid_t)-1, &status, 0);
+        } while (pid < 0 && errno == EINTR);
+
+        if (pid < 0) {
+            if (errno == ECHILD) {
+                clear();
+                return true;
+            }
+
+            report_error("Could not wait on child process");
+            return false;
+        }
+
+        usize index = Array<Process>::INVALID_INDEX;
+        for (usize i = 0; i < count(); ++i) {
+            if (get_unsafe(i).id == (ProcessID)pid) {
+                index = i;
+                break;
+            }
+        }
+
+        if (index == Array<Process>::INVALID_INDEX) {
+            report_error("Could not find child process %d", (int)pid);
+            return false;
+        }
+
+        bool ok = true;
+        if (WIFEXITED(status)) {
+            int exit_code = WEXITSTATUS(status);
+            if (exit_code != 0) {
+                log_error("Process %d exited with code %d\n", (int)pid, exit_code);
+                ok = false;
+            }
+        } else if (WIFSIGNALED(status)) {
+            log_error("Command process was terminated by signal %d\n", WTERMSIG(status));
+            ok = false;
+        }
+
+        Process& proc = get_unsafe(index);
+        proc.done = true;
+        if (!ok)
+            proc.error_happened = true;
+
+        remove_unordered(index);
+        return ok;
+    #endif
     }
 
     bool Process::wait()
@@ -2404,7 +2560,7 @@ namespace Sl
             }
 
             Processes procs = {};
-            const auto max_procs = max_concurrent_processes == 0 ? get_system_info().number_of_processors * 2 + 1 : max_concurrent_processes;
+            const auto max_procs = max_concurrent_processes == 0 ? get_system_info().number_of_processors : (usize)max_concurrent_processes;
             StrBuilder output_file_object(get_global_allocator());
 
             HashMapOptions opt{};
@@ -2498,8 +2654,12 @@ namespace Sl
                     CmdOptions options = {};
                     options.reset_command = false;
                     options.async = &procs;
+                    if (!procs.reap_finished()) {
+                        check_compiler_available();
+                        return false;
+                    }
                     if (procs.count() >= max_procs) {
-                        if (!procs.wait_all()) {
+                        if (!procs.wait_any()) {
                             check_compiler_available();
                             return false;
                         }
