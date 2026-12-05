@@ -1379,6 +1379,142 @@ TEST(test_ezbuild_cmd_end_build_run_exit_code) {
 }
 
 namespace {
+    char _captured_build_log[4096] = {};
+    usize _captured_build_log_length = 0;
+
+    void logger_capture_build_log(LogLevel level, const char* const format, va_list args)
+    {
+        UNUSED(level);
+        const usize capacity = sizeof(_captured_build_log) - _captured_build_log_length;
+        const int written = vsnprintf(_captured_build_log + _captured_build_log_length, capacity, format, args);
+        if (written > 0) _captured_build_log_length += (usize)written;
+    }
+
+    StrView first_line(StrView text)
+    {
+        usize end = text.find_first_of_chars("\r\n");
+        if (end == StrView::INVALID_INDEX) end = text.size;
+        return StrView(text.data, end);
+    }
+
+    StrView read_build_info_compiler(StrView info_path, StrBuilder& content_out)
+    {
+        ScopedLogger mute(logger_muted);
+        if (!read_entire_file(info_path, content_out)) return StrView();
+        return first_line(content_out.to_string_view());
+    }
+}
+
+TEST(test_ezbuild_cmd_build_info_tracks_compiler) {
+    {
+        ScopedLogger mute(logger_muted);
+        if (!is_command_in_path(StrView(get_compiler_name(get_compiler(), true))))
+            return true; // No compiler in this environment, nothing to check here
+    }
+
+    TestFolderRootGuard guard("test_build_info");
+    TEST_ASSERT(create_folder(StrView("test_build_info")));
+    TEST_ASSERT(write_to_file(StrView("test_build_info/main.cpp"), "int main(){return 0;}", sizeof("int main(){return 0;}") - 1));
+    TEST_ASSERT(write_to_file(StrView("test_build_info/helper.cpp"), "int helper(){return 1;}", sizeof("int helper(){return 1;}") - 1));
+
+    const StrView info_path = StrView("test_build_info/objs/ezbuild_info.txt");
+    const StrView main_obj = StrView("test_build_info/objs/test_build_info/main.cpp.obj");
+    const StrView helper_obj = StrView("test_build_info/objs/test_build_info/helper.cpp.obj");
+    const StrView stale_obj = StrView("test_build_info/objs/stale.obj");
+    const StrView stale_file = StrView("test_build_info/objs/stale.txt");
+    StrView compiler_name = {};
+    StrView captured_log = {};
+
+    auto build = [&](bool capture) -> bool {
+        Cmd cmd = {};
+        cmd.start_build(ExecutableOptions{ .debug = false });
+        cmd.output_folder(StrView("test_build_info/objs"));
+        cmd.output_file(StrView("test_build_info/program"));
+        cmd.add_source_file(StrView("test_build_info/main.cpp"));
+        cmd.add_source_file(StrView("test_build_info/helper.cpp"));
+
+        bool result = false;
+        if (capture) {
+            ScopedLogger capture_logger(logger_capture_build_log);
+            _captured_build_log_length = 0;
+            result = cmd.end_build(false);
+            captured_log = StrView(_captured_build_log, _captured_build_log_length);
+        } else {
+            ScopedLogger mute(logger_muted);
+            result = cmd.end_build(false);
+        }
+        cmd.clear();
+        return result;
+    };
+
+    // First build creates the info file with the compiler which built the obj files
+    {
+        TEST_ASSERT(build(false));
+        TEST_ASSERT(is_file_exists(info_path));
+
+        StrBuilder content(get_global_allocator());
+        ScopedLogger mute(logger_muted);
+        TEST_ASSERT(read_entire_file(info_path, content));
+        compiler_name = first_line(content.to_string_view());
+        TEST_ASSERT(compiler_name == StrView(get_compiler_name(get_compiler(), true)));
+    }
+
+    // An alien compiler name in the info file must force a full rebuild and purge the obj files of the other compiler
+    {
+        const StrView foreign = StrView("definitely_not_a_compiler\n");
+        ScopedLogger mute(logger_muted);
+        TEST_ASSERT(write_to_file(info_path, foreign.data, foreign.size));
+        TEST_ASSERT(write_to_file(stale_obj, "not an object file", sizeof("not an object file") - 1));
+        TEST_ASSERT(write_to_file(stale_file, "not a build file", sizeof("not a build file") - 1));
+        TEST_ASSERT(is_file_exists(stale_obj));
+        TEST_ASSERT(is_file_exists(stale_file));
+    }
+
+    {
+        TEST_ASSERT(build(true));
+        StrView log = captured_log;
+        TEST_ASSERT(log.contains(StrView("Rebuilding: test_build_info/main.cpp")));
+        TEST_ASSERT(log.contains(StrView("Rebuilding: test_build_info/helper.cpp")));
+
+        ScopedLogger mute(logger_muted);
+        TEST_ASSERT(!is_file_exists(stale_obj)); // from the foreign build, must be purged
+        TEST_ASSERT(!is_file_exists(stale_file)); // clean_output_folder purges every stale output file
+        TEST_ASSERT(is_file_exists(main_obj));
+        TEST_ASSERT(is_file_exists(helper_obj));
+
+        StrBuilder content(get_global_allocator());
+        TEST_ASSERT(read_build_info_compiler(info_path, content) == compiler_name);
+    }
+
+    // With a matching info file an untouched build must not rebuild anything
+    {
+        TEST_ASSERT(build(true));
+        StrView log = captured_log;
+        TEST_ASSERT(log.contains(StrView("Everything is up to date")));
+        TEST_ASSERT(!log.contains(StrView("Rebuilding:")));
+    }
+
+    // An empty info file is as useless as a missing one: full rebuild
+    {
+        ScopedLogger mute(logger_muted);
+        TEST_ASSERT(write_to_file(info_path, "", 0));
+        TEST_ASSERT(is_file_exists(info_path));
+    }
+
+    {
+        TEST_ASSERT(build(true));
+        StrView log = captured_log;
+        TEST_ASSERT(log.contains(StrView("Rebuilding: test_build_info/main.cpp")));
+        TEST_ASSERT(log.contains(StrView("Rebuilding: test_build_info/helper.cpp")));
+
+        StrBuilder content(get_global_allocator());
+        ScopedLogger mute(logger_muted);
+        TEST_ASSERT(read_build_info_compiler(info_path, content) == compiler_name);
+    }
+    return true;
+}
+
+namespace {
     char _captured_text[256] = {};
     usize _captured_text_length = 0;
 

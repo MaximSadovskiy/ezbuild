@@ -336,6 +336,12 @@ namespace Sl
         // Checks that compiler can actually be executed (found in PATH or at provided path). If not - reports an error.
         // Must be called only after a compiler invocation failed, to explain the reason: searching PATH upfront would only waste time
         bool check_compiler_available();
+        // Reads "ezbuild_info.txt" from the output folder. Returns false if it is missing, empty or was written by another compiler
+        bool check_build_info();
+        // Writes "ezbuild_info.txt" into the output folder, which remembers what compiler built the obj files
+        void save_build_info();
+        // Deletes obj files left in the output folder (and in its subfolders)
+        void clean_output_folder(StrView folder);
         // Check if build is started, if not exits the program
         void check_start_build();
     public:
@@ -2281,6 +2287,82 @@ namespace Sl
         }
     }
 
+    bool Cmd::check_build_info()
+    {
+        StrBuilder path_builder(get_global_allocator());
+        path_builder.append(_output_folder);
+        path_builder.append("/ezbuild_info.txt");
+        path_builder.append_null(false);
+        const auto info_path = path_builder.to_string_view(true);
+
+        StrBuilder content(get_global_allocator());
+        {
+            ScopedLogger _(logger_muted);
+            if (!read_entire_file(info_path, content))
+                return false;
+        }
+
+        StrView content_view = content.to_string_view();
+        usize line_end = content_view.find_first_of_chars("\r\n");
+        if (line_end == StrView::INVALID_INDEX) line_end = content_view.size;
+        const StrView saved_compiler(content_view.data, line_end);
+
+        const StrView compiler_name = get_effective_compiler_name();
+        if (saved_compiler == compiler_name)
+            return true;
+
+        if (saved_compiler.size > 0)
+            log_info("Build folder was built with \"" SV_FORMAT "\" compiler, current one is \"" SV_FORMAT "\", everything will be rebuilt\n",
+                     SV_ARG(saved_compiler), SV_ARG(compiler_name));
+        return false;
+    }
+
+    void Cmd::save_build_info()
+    {
+        StrBuilder path_builder(get_global_allocator());
+        path_builder.append(_output_folder);
+        path_builder.append("/ezbuild_info.txt");
+        path_builder.append_null(false);
+        const auto info_path = path_builder.to_string_view(true);
+
+        const StrView compiler_name = get_effective_compiler_name();
+        StrBuilder content(get_global_allocator());
+        content.append(compiler_name.data, compiler_name.size);
+        content.append('\n');
+        content.append_null(false);
+        const auto content_view = content.to_string_view(true);
+
+        if (!write_to_file(info_path, content_view.data, content_view.size))
+            log_warning("Could not save build info file: " SV_FORMAT "\n", SV_ARG(info_path));
+    }
+
+    void Cmd::clean_output_folder(StrView folder)
+    {
+        ScopedLogger _(logger_muted);
+
+        Array<FileEntry> files(get_global_allocator());
+        if (!read_folder(folder, files))
+            return;
+
+        StrBuilder path_builder(get_global_allocator());
+        for (auto& entry : files) {
+            path_builder.clear();
+            path_builder.append(folder);
+            path_builder.append('/');
+            path_builder.append(entry.name);
+            path_builder.append_null(false);
+            const auto entry_path = path_builder.to_string_view(true);
+
+            if (entry.type == FileType::DIRECTORY) {
+                clean_output_folder(entry_path);
+                delete_folder(entry_path);
+            } else {
+                delete_file(entry_path);
+            }
+        }
+        files.cleanup();
+    }
+
     bool Cmd::end_build(bool run, bool force_rebuilt)
     {
         if (!_build_started) {
@@ -2300,6 +2382,11 @@ namespace Sl
             ASSERT_TRUE(source_files.count() == source_files_output.count());
             if (!create_folders(this->_output_folder))
                 return false;
+            const bool build_info_valid = check_build_info();
+            if (!build_info_valid) {
+                clean_output_folder(this->_output_folder);
+                force_rebuilt = true;
+            }
             append_custom_flags();
             append_defines();
             { // Check if executable file exist
@@ -2446,6 +2533,8 @@ namespace Sl
                 result = true;
                 log_info("Everything is up to date\n");
             }
+            if (result && (!build_info_valid || needs_to_rebuilt))
+                save_build_info();
         }
         else {
             append_custom_flags();
