@@ -917,7 +917,7 @@ TEST(test_ezbuild_cmd_effective_compiler_name) {
 TEST(test_ezbuild_cmd_end_build_missing_compiler_fails) {
     TestFolderRootGuard guard("test_end_build_missing_compiler");
     TEST_ASSERT(create_folder(StrView("test_end_build_missing_compiler")));
-    TEST_ASSERT(write_to_file(StrView("test_end_build_missing_compiler/src.cpp"), "int main(){return 0;}", 20));
+    TEST_ASSERT(write_to_file(StrView("test_end_build_missing_compiler/src.cpp"), "int main(){return 0;}", sizeof("int main(){return 0;}") - 1));
 
     Cmd cmd = {};
     cmd.start_build(ExecutableOptions{}, StrView("ezbuild_missing_compiler.exe"));
@@ -1335,6 +1335,48 @@ TEST(test_ezbuild_file_needs_rebuilt_cpp_newer_obj_does_not_rebuild) {
     return true;
 }
 #endif
+
+TEST(test_ezbuild_cmd_end_build_run_exit_code) {
+    // end_build(run = true) must fail if the launched program failed, otherwise a broken program
+    // makes the build script exit with 0
+    {
+        ScopedLogger mute(logger_muted);
+        if (!is_command_in_path(StrView(get_compiler_name(get_compiler(), true))))
+            return true; // No compiler in this environment, nothing to check here
+    }
+
+    TestFolderRootGuard guard("test_end_build_run_exit_code");
+    TEST_ASSERT(create_folder(StrView("test_end_build_run_exit_code")));
+    TEST_ASSERT(write_to_file(StrView("test_end_build_run_exit_code/failing.cpp"), "int main(){return 3;}", sizeof("int main(){return 3;}") - 1));
+    TEST_ASSERT(write_to_file(StrView("test_end_build_run_exit_code/passing.cpp"), "int main(){return 0;}", sizeof("int main(){return 0;}") - 1));
+
+    {
+        Cmd cmd = {};
+        cmd.start_build(ExecutableOptions{ .incremental_build = false, .debug = false });
+        cmd.output_folder(StrView("test_end_build_run_exit_code/build"));
+        cmd.output_file(StrView("test_end_build_run_exit_code/failing_program"));
+        cmd.add_source_file(StrView("test_end_build_run_exit_code/failing.cpp"));
+        {
+            ScopedLogger mute(logger_muted);
+            TEST_ASSERT(!cmd.end_build(true, true));
+        }
+        cmd.clear();
+    }
+
+    {
+        Cmd cmd = {};
+        cmd.start_build(ExecutableOptions{ .incremental_build = false, .debug = false });
+        cmd.output_folder(StrView("test_end_build_run_exit_code/build"));
+        cmd.output_file(StrView("test_end_build_run_exit_code/passing_program"));
+        cmd.add_source_file(StrView("test_end_build_run_exit_code/passing.cpp"));
+        {
+            ScopedLogger mute(logger_muted);
+            TEST_ASSERT(cmd.end_build(true, true));
+        }
+        cmd.clear();
+    }
+    return true;
+}
 
 namespace {
     char _captured_text[256] = {};

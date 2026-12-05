@@ -444,9 +444,7 @@ namespace Sl
     {
         if (!log_level_enabled(LOG_ERROR)) return;
 
-        // One report is several log calls: the message itself and the OS text which follows it as LOG_EMPTY.
-        // The minimum level is lowered for the whole report, otherwise the OS text (and the unix line break)
-        // could be filtered out and the error would be cut in half. LOG_DISABLE still stays a total silence
+        // Lowered for the whole report so its LOG_EMPTY continuation is not filtered out
         va_list args;
         va_start(args, format);
         {
@@ -1454,7 +1452,7 @@ namespace Sl
         if (!success) {
             report_error("Could not create process \"" SV_FORMAT "\"", (int)_count, _data);
             if (opt.reset_command) reset();
-            if (opt.async) opt.async->push(Process(INVALID_PROCESS)); // Async caller only looks at the pushed processes, so the failure must be visible there
+            if (opt.async) opt.async->push(Process(INVALID_PROCESS));
             return Process(INVALID_PROCESS);
         }
         proc = Process(procInfo.hProcess, procInfo.hThread);
@@ -1561,9 +1559,10 @@ namespace Sl
     void Cmd::push_flag_debug(FlagsCompiler compiler)
     {
         check_start_build();
-        if (compiler == FlagsCompiler::MSVC)
+        if (compiler == FlagsCompiler::MSVC) {
             push("/Zi");
-        else
+            push("/FS"); // /FS is needed because /Zi writes debug info to one shared vc140.pdb
+        } else
             push("-g");
     }
 
@@ -2376,13 +2375,13 @@ namespace Sl
                     append(file.data, file.size);
                     bool dependencies_ok = false;
                     {
-                        ScopedLogMinLevel silence(LOG_DISABLE); // Errors of this attempt are noise, the real reason is reported right after the scope
+                        ScopedLogMinLevel silence(LOG_DISABLE);
                         dependencies_ok = execute(options).wait();
                         close_file(dependency_file);
-                        if (!dependencies_ok) delete_file(dependency_path); // Incomplete dependency file is worse than none
+                        if (!dependencies_ok) delete_file(dependency_path);
                     }
                     if (!dependencies_ok) {
-                        check_compiler_available(); // Tells if the compiler itself is missing, otherwise the error below is the only hint
+                        check_compiler_available();
                         log_error("Failed to get dependencies of file: \"" SV_FORMAT "\"\n", SV_ARG(file));
                         return false;
                     }
@@ -2474,7 +2473,7 @@ namespace Sl
             trim();
             CmdOptions opt;
             opt.print_command = false;
-            execute(opt).wait();
+            result = execute(opt).wait();
         }
         clear();
         return result;
@@ -2574,11 +2573,8 @@ namespace Sl
         const char* command = normalize_path(builder, command_name, is_wide);
 
     #ifdef _WIN32
-        // SearchPath() is not used because on some Windows versions it fails with ERROR_INVALID_PARAMETER
-        // even for commands that can be launched. CreateProcess() is asked instead, because it is the API
-        // that actually launches commands here, so its answer can not diverge from the real build.
-        // The created process is killed right away and CREATE_NO_WINDOW makes it silent,
-        // so the command gets neither time nor output to do anything.
+        // SearchPath() reports ERROR_INVALID_PARAMETER for commands which do launch, so the real
+        // launcher (CreateProcess) is probed instead and the created process is killed right away
         usize command_size = is_wide ? memory_wstrlen(EZBUILD_WIDEN(command)) : memory_strlen(command);
         command_size += is_wide ? sizeof(wchar_t) : 1; // terminating null
         char* command_line = (char*)get_global_allocator()->allocate(command_size);
@@ -2807,8 +2803,7 @@ namespace Sl
             cmd.add_define("_DEBUG");
         #endif // _WIN32
     #else
-        // If not debug, we hide old ezbuild trace, but keep errors: otherwise a broken build
-        // script (e.g. the compiler is not in PATH) exits without printing anything at all
+        // Hide the trace of the old process, but keep its errors
         ScopedLogMinLevel _(LOG_ERROR);
     #endif
         cmd.start_build(options);
